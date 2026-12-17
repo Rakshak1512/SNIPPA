@@ -13,7 +13,7 @@ body,
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;
-  overscroll-behavior-x: none;
+  overscroll-behavior: none;
   touch-action: pan-y;
   background: var(--bg-page);
   color: var(--text-primary);
@@ -28,7 +28,7 @@ button,
 a,
 input,
 textarea {
-  touch-action: manipulation;
+  touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -233,11 +233,9 @@ a {
 @keyframes pulse {
   0%, 100% {
     opacity: 1;
-    transform: scale(1);
   }
   50% {
     opacity: 0.45;
-    transform: scale(0.85);
   }
 }
 
@@ -257,7 +255,7 @@ a {
 .home-minimal {
   width: 100%;
   text-align: center;
-  animation: fadeUp 240ms ease-out;
+  animation: fadeIn 180ms ease-out;
 }
 
 .home-title {
@@ -842,7 +840,7 @@ a {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  animation: fadeUp 180ms ease-out;
+  animation: fadeIn 150ms ease-out;
 }
 
 .site-footer {
@@ -856,17 +854,6 @@ a {
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-
-@keyframes fadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 /* Drive Dashboard */
@@ -915,6 +902,7 @@ a {
   }
   .pad-textarea {
     min-height: 320px;
+    resize: none;
   }
 }
 
