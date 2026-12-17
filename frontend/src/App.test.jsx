@@ -82,4 +82,39 @@ describe('App routes smoke test', () => {
     const notFoundText = await renderPath('/unknown/nested/path');
     expect(notFoundText).toContain('Page not found');
   });
+
+  it('navigates cleanly when clicking Back button from /test-pad, /auth, /s/token, and /unknown/nested', async () => {
+    for (const startPath of ['/test-pad', '/auth', '/s/sample-token', '/unknown/nested/path']) {
+      window.history.replaceState({}, '', startPath);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<App />);
+      });
+      for (let i = 0; i < 40; i += 1) {
+        const txt = container.textContent || '';
+        if (!txt.includes('Loading...') && !txt.includes('Opening pad')) break;
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+        });
+      }
+
+      const backBtn = container.querySelector('button[aria-label="Go back"]');
+      expect(backBtn).not.toBeNull();
+      expect(backBtn.disabled).toBe(false);
+
+      await act(async () => {
+        backBtn.click();
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      expect(window.location.pathname).toBe('/');
+      expect(container.textContent).toContain('Instant notes & files.');
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

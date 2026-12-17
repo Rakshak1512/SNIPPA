@@ -163,7 +163,7 @@ export default function DrivePage() {
     } catch (err) {
       if (err?.status === 401) {
         authApi.logout();
-        navigate('/auth');
+        navigate('/auth', { replace: true });
       } else {
         pushToast(err.message || 'Failed to load SNIPPA Drive.', 'error');
       }
@@ -513,7 +513,7 @@ export default function DrivePage() {
             className="btn btn-sm btn-ghost"
             onClick={() => {
               authApi.logout();
-              navigate('/auth');
+              navigate('/auth', { replace: true });
             }}
             title="Sign out"
           >
