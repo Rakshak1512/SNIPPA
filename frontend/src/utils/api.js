@@ -50,12 +50,21 @@ async function request(path, { method = 'GET', body, slug, signal } = {}) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  });
+  let res;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(
+      'Cannot reach server (network or CORS error). Check your connection and backend URL.',
+      0
+    );
+  }
 
   if (res.status === 204) return null;
 
@@ -100,11 +109,24 @@ function parseXhrError(xhr, fallbackLabel) {
   return new ApiError(msg, xhr.status, parsed?.detail);
 }
 
+async function computeSha256Hex(blob) {
+  try {
+    if (!blob || !globalThis.crypto?.subtle || typeof blob.arrayBuffer !== 'function') {
+      return null;
+    }
+    const buf = await blob.arrayBuffer();
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
 function putBlobDirect(uploadUrl, blob, contentType, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', uploadUrl);
-    xhr.timeout = 60000;
+    xhr.timeout = 90000;
     if (contentType) {
       xhr.setRequestHeader('Content-Type', contentType);
     }
@@ -132,7 +154,7 @@ function uploadMultipart(slug, prepared, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE_URL}/api/pads/${encodeURIComponent(slug)}/files`);
-    xhr.timeout = 60000;
+    xhr.timeout = 90000;
     xhr.setRequestHeader('X-Client-Id', getClientId());
     const token = getPadToken(slug);
     if (token) xhr.setRequestHeader('X-Pad-Token', token);
@@ -232,11 +254,14 @@ export const api = {
 
     if (init?.upload_url) {
       try {
-        await putBlobDirect(init.upload_url, prepared.uploadBlob, init.content_type, onProgress);
+        const [, sha256] = await Promise.all([
+          putBlobDirect(init.upload_url, prepared.uploadBlob, init.content_type, onProgress),
+          computeSha256Hex(prepared.uploadBlob),
+        ]);
         const item = await request(`/api/pads/${encodeURIComponent(slug)}/files/confirm`, {
           method: 'POST',
           slug,
-          body: { confirm_token: init.confirm_token },
+          body: { confirm_token: init.confirm_token, ...(sha256 ? { sha256 } : {}) },
         });
         onProgress?.(100);
         return item;

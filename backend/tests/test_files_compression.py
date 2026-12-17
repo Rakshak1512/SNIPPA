@@ -199,3 +199,42 @@ def test_direct_signed_upload_and_confirm_flow(client, fake_storage):
     dl_res = client.get(confirmed["download_url"])
     assert dl_res.status_code == 200
     assert dl_res.content == raw_text
+
+
+def test_large_zip_direct_signed_upload_fast_confirm(client, fake_storage):
+    import zipfile
+
+    client.get("/api/pads/zip-large")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("payload.bin", b"Z" * 1_200_000)
+    zip_bytes = buf.getvalue()
+    zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+
+    init_res = client.post(
+        "/api/pads/zip-large/files/upload-url",
+        json={
+            "filename": "archive.zip",
+            "mime_type": "application/x-zip-compressed",
+            "is_compressed": False,
+            "stored_size": len(zip_bytes),
+            "original_size": len(zip_bytes),
+            "source_size": len(zip_bytes),
+        },
+    )
+    assert init_res.status_code == 200
+    init_data = init_res.json()
+    assert init_data["content_type"] == "application/octet-stream"
+
+    storage_path = init_data["upload_url"].split("/upload/", 1)[1]
+    fake_storage.upload_bytes(storage_path, zip_bytes, content_type=init_data["content_type"])
+
+    confirm_res = client.post(
+        "/api/pads/zip-large/files/confirm",
+        json={"confirm_token": init_data["confirm_token"], "sha256": zip_sha},
+    )
+    assert confirm_res.status_code == 201
+    confirmed = confirm_res.json()
+    assert confirmed["original_filename"] == "archive.zip"
+    assert confirmed["stored_size"] == len(zip_bytes)
+    assert confirmed["sha256"] == zip_sha

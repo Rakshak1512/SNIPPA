@@ -120,7 +120,9 @@ export function FileDropzone({ disabled, uploads, onUploadItems, onNotify }) {
           onChange={(e) => handleFolderPicked(e.target)}
         />
 
-        <UploadCloud size={24} color="var(--accent)" aria-hidden="true" />
+        <div className="dropzone-icon-wrap" aria-hidden="true">
+          <UploadCloud size={22} color="var(--accent-hover)" />
+        </div>
         <p className="dropzone-title">Drop any file or folder here, or paste images</p>
         <p className="dropzone-sub">
           Max 10 MB per upload &middot; 50 MB per pad &middot; Auto-compressed before saving
@@ -130,15 +132,15 @@ export function FileDropzone({ disabled, uploads, onUploadItems, onNotify }) {
           style={{
             display: 'flex',
             justifyContent: 'center',
-            gap: '0.5rem',
-            marginTop: '0.75rem',
+            gap: '0.55rem',
+            marginTop: '0.85rem',
             flexWrap: 'wrap',
           }}
           onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-primary btn-sm"
             disabled={disabled}
             onClick={() => fileInputRef.current?.click()}
           >

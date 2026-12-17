@@ -556,7 +556,7 @@ export default function PadPage({ online }) {
       />
 
       <div className="pad-grid">
-        <section className="panel" aria-label="Text pad">
+        <section className="panel panel-editor" aria-label="Text pad">
           <div className="panel-header">
             <h2 className="panel-title">
               <FileText size={15} />

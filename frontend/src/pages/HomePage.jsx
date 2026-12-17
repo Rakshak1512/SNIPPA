@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Clock, Lock, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, Clock, Lock, Shuffle, Sparkles, Zap } from 'lucide-react';
 import { isValidPadSlug, normalizePadInput } from '../utils/format.js';
+
+function makeRandomSlug() {
+  const words = ['swift', 'cobalt', 'amber', 'nova', 'pulse', 'zenith', 'prism', 'spark'];
+  const adj = words[Math.floor(Math.random() * words.length)];
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${adj}-${rand}`;
+}
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -64,6 +71,14 @@ export default function HomePage() {
               <button type="submit" className="btn btn-primary">
                 <span>Open pad</span>
                 <ArrowRight size={16} />
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => navigate(`/${makeRandomSlug()}`)}
+              >
+                <Shuffle size={15} />
+                <span>Random pad</span>
               </button>
             </div>
           </form>

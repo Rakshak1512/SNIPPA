@@ -147,6 +147,7 @@ class SignedUploadInitResponse(BaseModel):
 
 class SignedUploadConfirmRequest(BaseModel):
     confirm_token: str = Field(..., min_length=10)
+    sha256: Optional[str] = Field(default=None, max_length=64)
 
 
 @router.post("/api/pads/{slug}/files/upload-url", response_model=SignedUploadInitResponse)
@@ -179,7 +180,8 @@ async def prepare_signed_pad_upload(
     ext = get_extension(safe_name)
     storage_ext = ".gz" if body.is_compressed else (ext if len(ext) <= 12 else "")
     storage_path = f"{pad['id']}/{file_id}{storage_ext}"
-    upload_content_type = "application/gzip" if body.is_compressed else (body.mime_type or "application/octet-stream")
+    # Use a universally bucket-accepted raw content type on Storage PUT; safe MIME is enforced in pad_files metadata
+    upload_content_type = "application/gzip" if body.is_compressed else "application/octet-stream"
 
     upload_url = await run_in_threadpool(storage.create_signed_upload_url, storage_path)
     confirm_token = create_upload_confirm_token(
@@ -221,21 +223,49 @@ async def confirm_signed_pad_upload(
     storage_path = str(payload["storage_path"])
     is_compressed = bool(payload["is_compressed"])
     claimed_original_size = payload.get("original_size")
+    claimed_stored_size = payload.get("stored_size")
     source_size = payload.get("source_size")
+    client_sha256 = (body.sha256 or "").strip().lower()
+    valid_client_sha = len(client_sha256) == 64 and all(c in "0123456789abcdef" for c in client_sha256)
 
     def _verify_and_save() -> PadFileItem:
         try:
-            raw_bytes = storage.download_bytes(storage_path)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Uploaded file could not be verified in storage.") from exc
-
-        try:
-            stored_bytes, verified_original_size, sha256_hex = validate_uploaded_payload(
-                raw_bytes,
-                is_compressed,
-                claimed_original_size,
-                settings.max_file_size_bytes,
+            fast_large_uncompressed = (
+                not is_compressed
+                and valid_client_sha
+                and claimed_stored_size is not None
+                and int(claimed_stored_size) > 1_048_576
             )
+            if fast_large_uncompressed:
+                object_size, header_bytes = storage.inspect_uploaded_object(storage_path)
+                if object_size > settings.max_file_size_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail="File exceeds the 10 MB per-file limit.",
+                    )
+                if object_size != int(claimed_stored_size):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Uploaded file size mismatch.",
+                    )
+                stored_size = object_size
+                verified_original_size = object_size
+                sha256_hex = client_sha256
+                validation_bytes = header_bytes
+            else:
+                try:
+                    raw_bytes = storage.download_bytes(storage_path)
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail="Uploaded file could not be verified in storage.") from exc
+                stored_bytes, verified_original_size, sha256_hex = validate_uploaded_payload(
+                    raw_bytes,
+                    is_compressed,
+                    claimed_original_size,
+                    settings.max_file_size_bytes,
+                )
+                stored_size = len(stored_bytes)
+                validation_bytes = stored_bytes
+
             recorded_original_size = verified_original_size
             if (
                 not is_compressed
@@ -248,12 +278,12 @@ async def confirm_signed_pad_upload(
             safe_mime, is_image = classify_and_validate_file(
                 filename=safe_name,
                 claimed_mime=payload.get("claimed_mime"),
-                payload_bytes=stored_bytes,
+                payload_bytes=validation_bytes,
                 is_compressed=is_compressed,
             )
 
             used_bytes = repo.get_pad_used_bytes(pad["id"])
-            if used_bytes + len(stored_bytes) > settings.max_pad_size_bytes:
+            if used_bytes + stored_size > settings.max_pad_size_bytes:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail="Pad storage limit of 50 MB would be exceeded.",
@@ -268,7 +298,7 @@ async def confirm_signed_pad_upload(
                 "is_image": is_image,
                 "is_compressed": is_compressed,
                 "original_size": recorded_original_size,
-                "stored_size": len(stored_bytes),
+                "stored_size": stored_size,
                 "sha256": sha256_hex,
                 "created_at": utc_now().isoformat(),
                 "expires_at": pad["expires_at"],

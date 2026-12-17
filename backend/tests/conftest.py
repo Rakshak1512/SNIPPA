@@ -207,6 +207,10 @@ class FakeStorageService:
             raise FileNotFoundError(storage_path)
         return self.objects[storage_path]
 
+    def inspect_uploaded_object(self, storage_path: str) -> Tuple[int, bytes]:
+        data = self.download_bytes(storage_path)
+        return len(data), data[:64]
+
     def create_signed_url(
         self,
         storage_path: str,

@@ -37,18 +37,23 @@ a {
 
 /* App Shell */
 .app-shell {
+  position: relative;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -8%, rgba(79, 139, 255, 0.15), transparent 70%),
+    radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
 }
 
 .site-header {
   position: sticky;
   top: 0;
   z-index: 30;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  background: color-mix(in srgb, var(--bg-page) 86%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--bg-page) 80%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
@@ -73,16 +78,17 @@ a {
 }
 
 .brand-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--accent);
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #6ba1ff 0%, #3d79f2 100%);
   color: var(--accent-contrast);
   display: grid;
   place-items: center;
   font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 0.85rem;
+  font-weight: 800;
+  font-size: 0.88rem;
+  box-shadow: 0 4px 14px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .header-actions {
@@ -98,26 +104,28 @@ a {
   justify-content: center;
   gap: 0.45rem;
   min-height: 40px;
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 0.95rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-weight: 500;
+  font-weight: 550;
   font-size: 0.9rem;
   cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   transition: background var(--transition-fast), border-color var(--transition-fast),
-    transform var(--transition-fast), color var(--transition-fast);
+    transform var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
   white-space: nowrap;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
+  background: var(--bg-elevated);
   border-color: var(--border-strong);
+  transform: translateY(-1px);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(0);
 }
 
 .btn:disabled {
@@ -126,14 +134,16 @@ a {
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
+  background: linear-gradient(180deg, #5e97ff 0%, #4480f5 100%);
+  border-color: rgba(120, 170, 255, 0.45);
+  color: #ffffff;
+  box-shadow: 0 6px 18px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: linear-gradient(180deg, #6da3ff 0%, #4f8bff 100%);
+  border-color: rgba(145, 188, 255, 0.65);
+  box-shadow: 0 8px 22px rgba(79, 139, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .btn-ghost {
@@ -242,26 +252,31 @@ a {
 }
 
 .home-title {
-  margin: 0.9rem 0 0.75rem;
-  font-size: clamp(2rem, 5vw, 3.1rem);
-  line-height: 1.1;
-  letter-spacing: -0.035em;
-  font-weight: 750;
+  margin: 0.95rem 0 0.8rem;
+  font-size: clamp(2.1rem, 5vw, 3.3rem);
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+  font-weight: 800;
+  background: linear-gradient(180deg, #ffffff 35%, #9ebcff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .home-subtitle {
-  margin: 0 auto 1.75rem;
+  margin: 0 auto 1.9rem;
   max-width: 520px;
   color: var(--text-secondary);
-  font-size: 1.03rem;
+  font-size: 1.04rem;
 }
 
 .pad-opener-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(25, 31, 42, 0.88) 0%, rgba(17, 21, 29, 0.96) 100%);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  padding: 1.15rem;
-  box-shadow: var(--shadow-md);
+  padding: 1.25rem;
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(79, 139, 255, 0.08);
+  backdrop-filter: blur(12px);
 }
 
 .pad-opener-form {
@@ -307,16 +322,18 @@ a {
 }
 
 .opener-actions {
-  display: flex;
-  justify-content: stretch;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 0.65rem;
 }
 
 .opener-actions .btn {
   width: 100%;
+  min-height: 44px;
 }
 
 .home-notice {
-  margin-top: 0.85rem;
+  margin-top: 0.95rem;
   font-size: 0.82rem;
   color: var(--text-muted);
   display: flex;
@@ -326,32 +343,40 @@ a {
 }
 
 .feature-grid {
-  margin-top: 2.25rem;
+  margin-top: 2.35rem;
   width: 100%;
-  max-width: 920px;
+  max-width: 940px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.9rem;
+  gap: 0.95rem;
 }
 
 .feature-card {
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 1rem 1.05rem;
+  padding: 1.15rem 1.15rem;
   text-align: left;
   box-shadow: var(--shadow-sm);
+  transition: transform var(--transition-base), border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.feature-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: var(--shadow-md);
 }
 
 .feature-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.22), rgba(79, 139, 255, 0.08));
+  border: 1px solid rgba(79, 139, 255, 0.24);
+  color: var(--accent-hover);
   display: grid;
   place-items: center;
-  margin-bottom: 0.65rem;
+  margin-bottom: 0.7rem;
 }
 
 .feature-card h2 {
@@ -467,10 +492,16 @@ a {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.panel-editor:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  box-shadow: var(--shadow-md), 0 0 0 3px var(--accent-soft);
 }
 
 .panel-header {
@@ -526,19 +557,31 @@ a {
 /* Dropzone & Files */
 .dropzone {
   margin: 0.85rem;
-  padding: 1.1rem 0.9rem;
+  padding: 1.25rem 0.95rem;
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
-  background: var(--bg-subtle);
+  background: radial-gradient(circle at 50% 0%, rgba(79, 139, 255, 0.08), var(--bg-subtle) 75%);
   text-align: center;
   cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
 }
 
 .dropzone:hover,
 .dropzone.is-dragging {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: radial-gradient(circle at 50% 0%, rgba(79, 139, 255, 0.18), var(--accent-soft) 80%);
+}
+
+.dropzone-icon-wrap {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 0.5rem;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(79, 139, 255, 0.2), rgba(79, 139, 255, 0.08));
+  border: 1px solid rgba(79, 139, 255, 0.28);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 16px rgba(79, 139, 255, 0.18);
 }
 
 .dropzone-title {
@@ -613,16 +656,17 @@ a {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.7rem;
-  padding: 0.6rem;
+  gap: 0.75rem;
+  padding: 0.65rem 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--bg-surface);
-  transition: border-color var(--transition-fast);
+  background: var(--bg-subtle);
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
 }
 
 .file-card:hover {
-  border-color: var(--border-strong);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--bg-elevated);
 }
 
 .file-thumb-btn {
@@ -873,6 +917,9 @@ a {
 
 @media (max-width: 680px) {
   .feature-grid {
+    grid-template-columns: 1fr;
+  }
+  .opener-actions {
     grid-template-columns: 1fr;
   }
   .header-inner {

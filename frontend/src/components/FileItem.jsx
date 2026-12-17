@@ -1,4 +1,4 @@
-import { Download, Eye, FileText, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { Download, Eye, FileArchive, FileText, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { resolveApiUrl } from '../utils/api.js';
 import { compressionSavingsLabel, formatBytes } from '../utils/format.js';
 import { CountdownBadge } from './CountdownBadge.jsx';
@@ -26,9 +26,11 @@ export function FileItem({ item, nowMs, onPreview, onDelete, deleting }) {
       ) : (
         <div className="file-thumb-btn" style={{ cursor: 'default' }} aria-hidden="true">
           {item.is_image ? (
-            <ImageIcon size={20} color="var(--text-muted)" />
+            <ImageIcon size={20} color="var(--accent-hover)" />
+          ) : /\.(zip|7z|rar|tar|gz|tgz)$/i.test(item.original_filename || '') ? (
+            <FileArchive size={20} color="var(--warning)" />
           ) : (
-            <FileText size={20} color="var(--text-muted)" />
+            <FileText size={20} color="var(--text-secondary)" />
           )}
         </div>
       )}

@@ -35,6 +35,23 @@ class SupabaseStorageService:
     def download_bytes(self, storage_path: str) -> bytes:
         return self.client.storage.from_(self.bucket).download(storage_path)
 
+    def inspect_uploaded_object(self, storage_path: str) -> Tuple[int, bytes]:
+        """Return (content_length, header_bytes) without downloading huge files into memory."""
+        import httpx
+
+        signed_url = self.create_signed_url(storage_path, expires_in=60)
+        with httpx.Client(timeout=15.0) as client:
+            head_res = client.head(signed_url)
+            head_res.raise_for_status()
+            total_size = int(head_res.headers.get("content-length") or 0)
+            header_bytes = b""
+            if total_size > 0:
+                end_byte = min(63, total_size - 1)
+                range_res = client.get(signed_url, headers={"Range": f"bytes=0-{end_byte}"})
+                if range_res.status_code in (200, 206):
+                    header_bytes = range_res.content[:64]
+            return total_size, header_bytes
+
     def copy_object(self, source_path: str, dest_path: str) -> None:
         self.client.storage.from_(self.bucket).copy(source_path, dest_path)
 
