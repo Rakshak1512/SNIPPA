@@ -1,0 +1,343 @@
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from typing import Any, Dict, List, Optional, Tuple
+
+from supabase import Client, create_client
+
+from app.config import Settings, get_settings
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def utc_now_iso() -> str:
+    return utc_now().isoformat()
+
+
+def parse_iso(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        normalized = value.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(normalized)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    raise ValueError(f"Unsupported datetime value: {value!r}")
+
+
+@lru_cache
+def get_supabase_client() -> Client:
+    settings = get_settings()
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise RuntimeError(
+            "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in the environment."
+        )
+    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+
+
+class SupabasePadRepository:
+    """Data-access layer over Supabase Postgres tables using the service role client."""
+
+    def __init__(self, client: Client, settings: Settings) -> None:
+        self.client = client
+        self.settings = settings
+
+    def get_pad_raw_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        res = (
+            self.client.table("pads")
+            .select("*")
+            .eq("slug", slug)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def get_active_pad_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pads")
+            .select("*")
+            .eq("slug", slug)
+            .gt("expires_at", now_iso)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def get_active_pad_by_id(self, pad_id: str) -> Optional[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pads")
+            .select("*")
+            .eq("id", pad_id)
+            .gt("expires_at", now_iso)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def create_pad(self, slug: str) -> Dict[str, Any]:
+        now = utc_now()
+        expires_at = now + timedelta(hours=self.settings.pad_ttl_hours)
+        payload = {
+            "slug": slug,
+            "content": "",
+            "version": 1,
+            "password_hash": None,
+            "pw_version": 0,
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": expires_at.isoformat(),
+        }
+        res = self.client.table("pads").insert(payload).execute()
+        if res.data:
+            return res.data[0]
+        # Handle concurrent create race condition
+        existing = self.get_active_pad_by_slug(slug)
+        if existing:
+            return existing
+        raise RuntimeError("Failed to create pad.")
+
+    def delete_pad_by_id(self, pad_id: str) -> None:
+        self.client.table("pads").delete().eq("id", pad_id).execute()
+
+    def update_pad_content(
+        self,
+        pad_id: str,
+        content: str,
+        expected_version: int,
+        force: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """
+        Update pad content with optimistic concurrency control.
+        Returns (updated_pad, conflict_pad). If both are None, pad is missing or expired.
+        """
+        now_iso = utc_now_iso()
+        if not force:
+            res = (
+                self.client.table("pads")
+                .update({
+                    "content": content,
+                    "version": expected_version + 1,
+                    "updated_at": now_iso,
+                })
+                .eq("id", pad_id)
+                .eq("version", expected_version)
+                .gt("expires_at", now_iso)
+                .execute()
+            )
+            if res.data:
+                return res.data[0], None
+            current = self.get_active_pad_by_id(pad_id)
+            if not current:
+                return None, None
+            return None, current
+
+        current = self.get_active_pad_by_id(pad_id)
+        if not current:
+            return None, None
+        res = (
+            self.client.table("pads")
+            .update({
+                "content": content,
+                "version": int(current["version"]) + 1,
+                "updated_at": now_iso,
+            })
+            .eq("id", pad_id)
+            .eq("version", current["version"])
+            .gt("expires_at", now_iso)
+            .execute()
+        )
+        if res.data:
+            return res.data[0], None
+        latest = self.get_active_pad_by_id(pad_id)
+        if not latest:
+            return None, None
+        return None, latest
+
+    def set_pad_password(
+        self,
+        pad_id: str,
+        password_hash: Optional[str],
+        new_pw_version: int,
+    ) -> Optional[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pads")
+            .update({
+                "password_hash": password_hash,
+                "pw_version": new_pw_version,
+                "updated_at": now_iso,
+            })
+            .eq("id", pad_id)
+            .gt("expires_at", now_iso)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def get_pad_used_bytes(self, pad_id: str) -> int:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pad_files")
+            .select("stored_size")
+            .eq("pad_id", pad_id)
+            .gt("expires_at", now_iso)
+            .execute()
+        )
+        return sum(int(row["stored_size"]) for row in (res.data or []))
+
+    def list_pad_files(
+        self,
+        pad_id: str,
+        limit: int = 12,
+        offset: int = 0,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pad_files")
+            .select("*", count="exact")
+            .eq("pad_id", pad_id)
+            .gt("expires_at", now_iso)
+            .order("created_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        total = res.count if res.count is not None else len(res.data or [])
+        return list(res.data or []), int(total)
+
+    def get_pad_files_all(self, pad_id: str) -> List[Dict[str, Any]]:
+        res = (
+            self.client.table("pad_files")
+            .select("*")
+            .eq("pad_id", pad_id)
+            .execute()
+        )
+        return list(res.data or [])
+
+    def get_active_file(self, file_id: str, pad_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        query = (
+            self.client.table("pad_files")
+            .select("*")
+            .eq("id", file_id)
+            .gt("expires_at", now_iso)
+        )
+        if pad_id is not None:
+            query = query.eq("pad_id", pad_id)
+        res = query.limit(1).execute()
+        return res.data[0] if res.data else None
+
+    def create_pad_file(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        res = self.client.table("pad_files").insert(record).execute()
+        if not res.data:
+            raise RuntimeError("Failed to insert file metadata.")
+        return res.data[0]
+
+    def delete_pad_file(self, file_id: str, pad_id: str) -> None:
+        self.client.table("pad_files").delete().eq("id", file_id).eq("pad_id", pad_id).execute()
+
+    def list_expired_pads(self, limit: int = 200) -> List[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pads")
+            .select("*")
+            .lte("expires_at", now_iso)
+            .limit(limit)
+            .execute()
+        )
+        return list(res.data or [])
+
+    def list_expired_files(self, limit: int = 500) -> List[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pad_files")
+            .select("*")
+            .lte("expires_at", now_iso)
+            .limit(limit)
+            .execute()
+        )
+        return list(res.data or [])
+
+    def enqueue_pending_deletions(self, failures: Dict[str, str]) -> None:
+        if not failures:
+            return
+        now = utc_now()
+        rows = [
+            {
+                "storage_path": path,
+                "retry_count": 0,
+                "last_error": err[:500],
+                "created_at": now.isoformat(),
+                "next_retry_at": (now + timedelta(minutes=2)).isoformat(),
+            }
+            for path, err in failures.items()
+        ]
+        self.client.table("pending_storage_deletions").upsert(
+            rows, on_conflict="storage_path"
+        ).execute()
+
+    def list_due_pending_deletions(self, limit: int = 200) -> List[Dict[str, Any]]:
+        now_iso = utc_now_iso()
+        res = (
+            self.client.table("pending_storage_deletions")
+            .select("*")
+            .lte("next_retry_at", now_iso)
+            .limit(limit)
+            .execute()
+        )
+        return list(res.data or [])
+
+    def remove_pending_deletions(self, paths: List[str]) -> None:
+        if not paths:
+            return
+        self.client.table("pending_storage_deletions").delete().in_("storage_path", paths).execute()
+
+    def bump_pending_deletion_retry(self, row_id: str, retry_count: int, error: str) -> None:
+        next_count = retry_count + 1
+        delay_minutes = min(60, 2 ** min(next_count, 6))
+        next_retry = utc_now() + timedelta(minutes=delay_minutes)
+        (
+            self.client.table("pending_storage_deletions")
+            .update({
+                "retry_count": next_count,
+                "last_error": error[:500],
+                "next_retry_at": next_retry.isoformat(),
+            })
+            .eq("id", row_id)
+            .execute()
+        )
+
+    def get_all_known_storage_paths(self) -> set[str]:
+        known: set[str] = set()
+        page_size = 1000
+        offset = 0
+        while True:
+            res = (
+                self.client.table("pad_files")
+                .select("storage_path")
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+            batch = res.data or []
+            for row in batch:
+                known.add(row["storage_path"])
+            if len(batch) < page_size:
+                break
+            offset += page_size
+
+        offset = 0
+        while True:
+            res = (
+                self.client.table("pending_storage_deletions")
+                .select("storage_path")
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+            batch = res.data or []
+            for row in batch:
+                known.add(row["storage_path"])
+            if len(batch) < page_size:
+                break
+            offset += page_size
+
+        return known

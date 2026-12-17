@@ -1,0 +1,252 @@
+import uuid
+from datetime import datetime, timedelta
+from functools import lru_cache
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.config import Settings
+from app.database import parse_iso, utc_now
+from app.services.storage import StorageObjectInfo
+
+
+class LocalDevPadRepository:
+    """In-memory repository used only in local development when Supabase env vars are unset."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.pads: Dict[str, Dict[str, Any]] = {}
+        self.files: Dict[str, Dict[str, Any]] = {}
+        self.pending_deletions: Dict[str, Dict[str, Any]] = {}
+
+    def get_pad_raw_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        for pad in self.pads.values():
+            if pad["slug"] == slug:
+                return dict(pad)
+        return None
+
+    def get_active_pad_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        now = utc_now()
+        for pad in self.pads.values():
+            if pad["slug"] == slug and parse_iso(pad["expires_at"]) > now:
+                return dict(pad)
+        return None
+
+    def get_active_pad_by_id(self, pad_id: str) -> Optional[Dict[str, Any]]:
+        now = utc_now()
+        pad = self.pads.get(pad_id)
+        if pad and parse_iso(pad["expires_at"]) > now:
+            return dict(pad)
+        return None
+
+    def create_pad(self, slug: str) -> Dict[str, Any]:
+        now = utc_now()
+        pad_id = str(uuid.uuid4())
+        row = {
+            "id": pad_id,
+            "slug": slug,
+            "content": "",
+            "version": 1,
+            "password_hash": None,
+            "pw_version": 0,
+            "created_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+            "expires_at": (now + timedelta(hours=self.settings.pad_ttl_hours)).isoformat(),
+        }
+        self.pads[pad_id] = row
+        return dict(row)
+
+    def delete_pad_by_id(self, pad_id: str) -> None:
+        self.pads.pop(pad_id, None)
+        for fid in [k for k, v in self.files.items() if v["pad_id"] == pad_id]:
+            del self.files[fid]
+
+    def update_pad_content(
+        self,
+        pad_id: str,
+        content: str,
+        expected_version: int,
+        force: bool = False,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        now = utc_now()
+        pad = self.pads.get(pad_id)
+        if not pad or parse_iso(pad["expires_at"]) <= now:
+            return None, None
+        if not force and int(pad["version"]) != expected_version:
+            return None, dict(pad)
+        pad["content"] = content
+        pad["version"] = int(pad["version"]) + 1
+        pad["updated_at"] = now.isoformat()
+        return dict(pad), None
+
+    def set_pad_password(
+        self,
+        pad_id: str,
+        password_hash: Optional[str],
+        new_pw_version: int,
+    ) -> Optional[Dict[str, Any]]:
+        now = utc_now()
+        pad = self.pads.get(pad_id)
+        if not pad or parse_iso(pad["expires_at"]) <= now:
+            return None
+        pad["password_hash"] = password_hash
+        pad["pw_version"] = new_pw_version
+        pad["updated_at"] = now.isoformat()
+        return dict(pad)
+
+    def get_pad_used_bytes(self, pad_id: str) -> int:
+        now = utc_now()
+        return sum(
+            int(f["stored_size"])
+            for f in self.files.values()
+            if f["pad_id"] == pad_id and parse_iso(f["expires_at"]) > now
+        )
+
+    def list_pad_files(
+        self,
+        pad_id: str,
+        limit: int = 12,
+        offset: int = 0,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        now = utc_now()
+        matching = [
+            dict(f)
+            for f in self.files.values()
+            if f["pad_id"] == pad_id and parse_iso(f["expires_at"]) > now
+        ]
+        matching.sort(key=lambda r: r["created_at"], reverse=True)
+        return matching[offset : offset + limit], len(matching)
+
+    def get_pad_files_all(self, pad_id: str) -> List[Dict[str, Any]]:
+        return [dict(f) for f in self.files.values() if f["pad_id"] == pad_id]
+
+    def get_active_file(self, file_id: str, pad_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        now = utc_now()
+        f = self.files.get(file_id)
+        if not f or parse_iso(f["expires_at"]) <= now:
+            return None
+        if pad_id is not None and f["pad_id"] != pad_id:
+            return None
+        return dict(f)
+
+    def create_pad_file(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        self.files[record["id"]] = dict(record)
+        return dict(record)
+
+    def delete_pad_file(self, file_id: str, pad_id: str) -> None:
+        f = self.files.get(file_id)
+        if f and f["pad_id"] == pad_id:
+            del self.files[file_id]
+
+    def list_expired_pads(self, limit: int = 200) -> List[Dict[str, Any]]:
+        now = utc_now()
+        return [dict(p) for p in self.pads.values() if parse_iso(p["expires_at"]) <= now][:limit]
+
+    def list_expired_files(self, limit: int = 500) -> List[Dict[str, Any]]:
+        now = utc_now()
+        return [dict(f) for f in self.files.values() if parse_iso(f["expires_at"]) <= now][:limit]
+
+    def enqueue_pending_deletions(self, failures: Dict[str, str]) -> None:
+        now = utc_now()
+        for path, err in failures.items():
+            if path in self.pending_deletions:
+                continue
+            self.pending_deletions[path] = {
+                "id": str(uuid.uuid4()),
+                "storage_path": path,
+                "retry_count": 0,
+                "last_error": err[:500],
+                "created_at": now.isoformat(),
+                "next_retry_at": (now + timedelta(minutes=2)).isoformat(),
+            }
+
+    def list_due_pending_deletions(self, limit: int = 200) -> List[Dict[str, Any]]:
+        now = utc_now()
+        return [
+            dict(row)
+            for row in self.pending_deletions.values()
+            if parse_iso(row["next_retry_at"]) <= now
+        ][:limit]
+
+    def remove_pending_deletions(self, paths: List[str]) -> None:
+        for path in paths:
+            self.pending_deletions.pop(path, None)
+
+    def bump_pending_deletion_retry(self, row_id: str, retry_count: int, error: str) -> None:
+        for row in self.pending_deletions.values():
+            if row["id"] == row_id:
+                row["retry_count"] = retry_count + 1
+                row["last_error"] = error[:500]
+                row["next_retry_at"] = (utc_now() + timedelta(minutes=2)).isoformat()
+                break
+
+    def get_all_known_storage_paths(self) -> Set[str]:
+        paths = {f["storage_path"] for f in self.files.values()}
+        paths.update(self.pending_deletions.keys())
+        return paths
+
+
+class LocalDevStorageService:
+    """In-memory storage bucket used only in local development when Supabase env vars are unset."""
+
+    def __init__(self, repo: LocalDevPadRepository) -> None:
+        self.repo = repo
+        self.objects: Dict[str, bytes] = {}
+        self.created_at: Dict[str, datetime] = {}
+
+    def upload_bytes(self, storage_path: str, data: bytes, content_type: str) -> None:
+        self.objects[storage_path] = data
+        self.created_at[storage_path] = utc_now()
+
+    def download_bytes(self, storage_path: str) -> bytes:
+        if storage_path not in self.objects:
+            raise FileNotFoundError(storage_path)
+        return self.objects[storage_path]
+
+    def create_signed_url(
+        self,
+        storage_path: str,
+        expires_in: int,
+        download_filename: Optional[str] = None,
+    ) -> str:
+        # Local dev fallback points to the signed backend download endpoint via file lookup
+        for file_id, record in self.repo.files.items():
+            if record["storage_path"] == storage_path:
+                from app.security import create_download_token
+
+                token, _ = create_download_token(
+                    file_id=file_id,
+                    pad_id=record["pad_id"],
+                    disposition="inline",
+                    ttl_seconds=expires_in,
+                    expires_at_ts=parse_iso(record["expires_at"]).timestamp(),
+                    secret=self.repo.settings.pad_token_secret,
+                )
+                return f"/api/files/{file_id}/download?token={token}"
+        return ""
+
+    def delete_paths(
+        self,
+        paths: List[str],
+        max_attempts: int = 2,
+    ) -> Tuple[List[str], Dict[str, str]]:
+        succeeded: List[str] = []
+        for path in dict.fromkeys(paths):
+            self.objects.pop(path, None)
+            self.created_at.pop(path, None)
+            succeeded.append(path)
+        return succeeded, {}
+
+    def list_all_objects(self) -> List[StorageObjectInfo]:
+        return [
+            StorageObjectInfo(path=path, created_at=self.created_at.get(path))
+            for path in self.objects
+        ]
+
+
+@lru_cache
+def get_local_dev_store(secret: str) -> Tuple[LocalDevPadRepository, LocalDevStorageService]:
+    from app.config import get_settings
+
+    settings = get_settings()
+    repo = LocalDevPadRepository(settings)
+    storage = LocalDevStorageService(repo)
+    return repo, storage

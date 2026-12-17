@@ -1,0 +1,96 @@
+from fastapi import FastAPI, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError as PostgrestAPIError
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.config import get_settings
+from app.routers import files, health, internal, pads
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app: FastAPI, is_production: bool) -> None:
+        super().__init__(app)
+        self.is_production = is_production
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "geolocation=(), microphone=(), camera=()",
+        )
+        if not request.url.path.startswith("/api/files/"):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'none'; frame-ancestors 'none'",
+            )
+        if self.is_production:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
+        return response
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="SNIPPA API",
+        version="1.0.0",
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None,
+        openapi_url=None if settings.is_production else "/openapi.json",
+    )
+
+    @app.exception_handler(PostgrestAPIError)
+    async def handle_postgrest_error(request: Request, exc: PostgrestAPIError) -> JSONResponse:
+        msg = str(exc)
+        if "PGRST205" in msg or "Could not find the table" in msg:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "detail": "Supabase tables are not created yet. Run supabase/schema.sql in your Supabase SQL Editor, then retry."
+                },
+            )
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"detail": "Database request failed. Check Supabase configuration and schema."},
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error."},
+        )
+
+    # Security headers inside, CORSMiddleware outermost so CORS headers apply even on error responses
+    app.add_middleware(SecurityHeadersMiddleware, is_production=settings.is_production)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-Pad-Token",
+            "X-Client-Id",
+            "X-Cleanup-Secret",
+        ],
+        expose_headers=["Content-Disposition", "Retry-After"],
+        max_age=600,
+    )
+
+    app.include_router(health.router)
+    app.include_router(pads.router)
+    app.include_router(files.router)
+    app.include_router(internal.router)
+
+    return app
+
+
+app = create_app()
