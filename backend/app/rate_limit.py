@@ -2,7 +2,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from contextlib import contextmanager
-from typing import Deque, Dict
+from typing import Deque, Dict, Optional
 
 from fastapi import HTTPException, Request, status
 
@@ -42,7 +42,7 @@ class SlidingWindowRateLimiter:
                 self._banned_until[ip] = now + ban_seconds
                 dq.clear()
 
-    def check(self, key: str, limit: int, window_seconds: int, ip_for_ban: str | None = None) -> None:
+    def check(self, key: str, limit: int, window_seconds: int, ip_for_ban: Optional[str] = None) -> None:
         now = time.monotonic()
         cutoff = now - window_seconds
         with self._lock:
