@@ -201,6 +201,9 @@ class LocalDevStorageService:
             raise FileNotFoundError(storage_path)
         return self.objects[storage_path]
 
+    def create_signed_upload_url(self, storage_path: str) -> Optional[str]:
+        return None
+
     def create_signed_url(
         self,
         storage_path: str,

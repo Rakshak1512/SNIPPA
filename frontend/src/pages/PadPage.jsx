@@ -148,17 +148,17 @@ export default function PadPage({ online }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pad?.unlocked, slug]);
 
-  // Periodically refresh short-lived signed URLs while tab is visible
+  // Periodically refresh short-lived signed URLs while tab is visible and files exist
   useEffect(() => {
-    if (!pad?.unlocked || !online || expired) return undefined;
+    if (!pad?.unlocked || !online || expired || filesTotal === 0) return undefined;
     const id = setInterval(() => {
       if (document.visibilityState === 'visible') {
         fetchFiles({ reset: true });
       }
-    }, 45000);
+    }, 50000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pad?.unlocked, online, expired, slug]);
+  }, [pad?.unlocked, online, expired, slug, filesTotal]);
 
   const handleUploadItems = useCallback(
     async ({ looseFiles = [], folders = [] }) => {
@@ -221,7 +221,7 @@ export default function PadPage({ online }) {
             )
           );
 
-          await api.uploadFileWithProgress(slug, prepared, (pct) => {
+          const created = await api.uploadFileWithProgress(slug, prepared, (pct) => {
             setUploads((prev) =>
               prev.map((u) => (u.id === taskId ? { ...u, progress: Math.max(15, pct) } : u))
             );
@@ -233,7 +233,14 @@ export default function PadPage({ online }) {
               ? ` (${formatBytes(before)} → ${formatBytes(prepared.storedSize)})`
               : '';
           pushToast(`Uploaded ${prepared.originalFilename}${savedLabel}`);
-          await fetchFiles({ reset: true });
+          if (created?.id) {
+            setFiles((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
+            setFilesTotal((prev) => prev + 1);
+            setUsedBytes((prev) => prev + (created.stored_size ?? prepared.storedSize));
+            filesLoadedCountRef.current = Math.max(PAGE_SIZE, filesLoadedCountRef.current + 1);
+          } else {
+            await fetchFiles({ reset: true });
+          }
         } catch (err) {
           pushToast(err.message || `Failed to upload ${job.label}`, 'error');
         } finally {
@@ -305,7 +312,9 @@ export default function PadPage({ online }) {
     try {
       await api.deleteFile(slug, item.id);
       pushToast(`Deleted ${item.original_filename}`);
-      await fetchFiles({ reset: true });
+      setFiles((prev) => prev.filter((f) => f.id !== item.id));
+      setFilesTotal((prev) => Math.max(0, prev - 1));
+      setUsedBytes((prev) => Math.max(0, prev - (item.stored_size || 0)));
     } catch (err) {
       pushToast(err.message || 'Could not delete file.', 'error');
     } finally {

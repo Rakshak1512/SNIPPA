@@ -215,6 +215,9 @@ class FakeStorageService:
     ) -> str:
         return f"https://storage.example.test/signed/{storage_path}?exp={expires_in}"
 
+    def create_signed_upload_url(self, storage_path: str) -> Optional[str]:
+        return f"https://storage.example.test/upload/{storage_path}"
+
     def delete_paths(
         self,
         paths: List[str],

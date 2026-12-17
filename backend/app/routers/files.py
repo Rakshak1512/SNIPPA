@@ -13,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings
@@ -29,9 +30,11 @@ from app.security import (
     build_content_disposition,
     classify_and_validate_file,
     create_download_token,
+    create_upload_confirm_token,
     get_extension,
     sanitize_filename,
     verify_download_token,
+    verify_upload_confirm_token,
 )
 from app.services.compression import safe_gunzip, validate_uploaded_payload
 from app.services.realtime import realtime_hub
@@ -127,6 +130,166 @@ async def list_pad_files(
     )
 
 
+class SignedUploadInitRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    mime_type: Optional[str] = Field(default="application/octet-stream", max_length=150)
+    is_compressed: bool = False
+    stored_size: int = Field(..., ge=0)
+    original_size: int = Field(..., ge=0)
+    source_size: Optional[int] = Field(default=None, ge=0)
+
+
+class SignedUploadInitResponse(BaseModel):
+    upload_url: Optional[str] = None
+    content_type: str
+    confirm_token: str
+
+
+class SignedUploadConfirmRequest(BaseModel):
+    confirm_token: str = Field(..., min_length=10)
+
+
+@router.post("/api/pads/{slug}/files/upload-url", response_model=SignedUploadInitResponse)
+async def prepare_signed_pad_upload(
+    slug: str,
+    body: SignedUploadInitRequest,
+    request: Request,
+    repo: SupabasePadRepository = Depends(get_pad_repo),
+    storage: SupabaseStorageService = Depends(get_storage_service),
+    settings: Settings = Depends(get_settings),
+) -> SignedUploadInitResponse:
+    enforce_rate_limit(request, bucket="upload_file", limit=40, window_seconds=60)
+    pad = await run_in_threadpool(require_unlocked_active_pad, slug, request, repo, settings)
+
+    if body.stored_size > settings.max_file_size_bytes or body.original_size > settings.max_file_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="File exceeds the 10 MB per-file limit.",
+        )
+
+    used_bytes = await run_in_threadpool(repo.get_pad_used_bytes, pad["id"])
+    if used_bytes + body.stored_size > settings.max_pad_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Pad storage limit of 50 MB would be exceeded.",
+        )
+
+    safe_name = sanitize_filename(body.filename)
+    file_id = str(uuid.uuid4())
+    ext = get_extension(safe_name)
+    storage_ext = ".gz" if body.is_compressed else (ext if len(ext) <= 12 else "")
+    storage_path = f"{pad['id']}/{file_id}{storage_ext}"
+    upload_content_type = "application/gzip" if body.is_compressed else (body.mime_type or "application/octet-stream")
+
+    upload_url = await run_in_threadpool(storage.create_signed_upload_url, storage_path)
+    confirm_token = create_upload_confirm_token(
+        {
+            "file_id": file_id,
+            "pad_id": pad["id"],
+            "storage_path": storage_path,
+            "safe_name": safe_name,
+            "claimed_mime": body.mime_type or "application/octet-stream",
+            "is_compressed": body.is_compressed,
+            "stored_size": body.stored_size,
+            "original_size": body.original_size,
+            "source_size": body.source_size,
+        },
+        secret=settings.pad_token_secret,
+    )
+    return SignedUploadInitResponse(
+        upload_url=upload_url,
+        content_type=upload_content_type,
+        confirm_token=confirm_token,
+    )
+
+
+@router.post("/api/pads/{slug}/files/confirm", response_model=PadFileItem, status_code=status.HTTP_201_CREATED)
+async def confirm_signed_pad_upload(
+    slug: str,
+    body: SignedUploadConfirmRequest,
+    request: Request,
+    repo: SupabasePadRepository = Depends(get_pad_repo),
+    storage: SupabaseStorageService = Depends(get_storage_service),
+    settings: Settings = Depends(get_settings),
+) -> PadFileItem:
+    enforce_rate_limit(request, bucket="upload_file", limit=40, window_seconds=60)
+    pad = await run_in_threadpool(require_unlocked_active_pad, slug, request, repo, settings)
+    payload = verify_upload_confirm_token(body.confirm_token, pad_id=pad["id"], secret=settings.pad_token_secret)
+    if not payload:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired upload confirmation token.")
+
+    storage_path = str(payload["storage_path"])
+    is_compressed = bool(payload["is_compressed"])
+    claimed_original_size = payload.get("original_size")
+    source_size = payload.get("source_size")
+
+    def _verify_and_save() -> PadFileItem:
+        try:
+            raw_bytes = storage.download_bytes(storage_path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Uploaded file could not be verified in storage.") from exc
+
+        try:
+            stored_bytes, verified_original_size, sha256_hex = validate_uploaded_payload(
+                raw_bytes,
+                is_compressed,
+                claimed_original_size,
+                settings.max_file_size_bytes,
+            )
+            recorded_original_size = verified_original_size
+            if (
+                not is_compressed
+                and source_size is not None
+                and 0 <= int(source_size) <= settings.max_pad_size_bytes
+            ):
+                recorded_original_size = int(source_size)
+
+            safe_name = str(payload["safe_name"])
+            safe_mime, is_image = classify_and_validate_file(
+                filename=safe_name,
+                claimed_mime=payload.get("claimed_mime"),
+                payload_bytes=stored_bytes,
+                is_compressed=is_compressed,
+            )
+
+            used_bytes = repo.get_pad_used_bytes(pad["id"])
+            if used_bytes + len(stored_bytes) > settings.max_pad_size_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Pad storage limit of 50 MB would be exceeded.",
+                )
+
+            created = repo.create_pad_file({
+                "id": str(payload["file_id"]),
+                "pad_id": pad["id"],
+                "storage_path": storage_path,
+                "original_filename": safe_name,
+                "mime_type": safe_mime,
+                "is_image": is_image,
+                "is_compressed": is_compressed,
+                "original_size": recorded_original_size,
+                "stored_size": len(stored_bytes),
+                "sha256": sha256_hex,
+                "created_at": utc_now().isoformat(),
+                "expires_at": pad["expires_at"],
+            })
+            return _to_file_item(created, storage, settings)
+        except Exception:
+            storage.delete_paths([storage_path])
+            raise
+
+    item = await run_in_threadpool(_verify_and_save)
+    await realtime_hub.broadcast(
+        pad["slug"],
+        {
+            "type": "file_added",
+            "file_id": item.id,
+            "client_id": request.headers.get("x-client-id"),
+        },
+    )
+    return item
+
+
 @router.post("/api/pads/{slug}/files", response_model=PadFileItem, status_code=status.HTTP_201_CREATED)
 async def upload_pad_file(
     slug: str,
@@ -159,7 +322,7 @@ async def upload_pad_file(
     if (
         not is_compressed
         and source_size is not None
-        and 0 <= source_size <= settings.max_file_size_bytes
+        and 0 <= source_size <= settings.max_pad_size_bytes
     ):
         recorded_original_size = source_size
 

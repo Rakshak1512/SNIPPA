@@ -38,6 +38,12 @@ class SupabaseStorageService:
     def copy_object(self, source_path: str, dest_path: str) -> None:
         self.client.storage.from_(self.bucket).copy(source_path, dest_path)
 
+    def create_signed_upload_url(self, storage_path: str) -> Optional[str]:
+        res = self.client.storage.from_(self.bucket).create_signed_upload_url(storage_path)
+        if isinstance(res, dict):
+            return res.get("signed_url") or res.get("signedUrl")
+        return None
+
     def create_signed_url(
         self,
         storage_path: str,

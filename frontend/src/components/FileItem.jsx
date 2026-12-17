@@ -38,10 +38,17 @@ export function FileItem({ item, nowMs, onPreview, onDelete, deleting }) {
           {item.original_filename}
         </div>
         <div className="file-sub">
-          <span>
-            {savings || formatBytes(item.original_size)}
-            {item.is_compressed ? ' · gzip' : ''}
-          </span>
+          {savings ? (
+            <span className="badge badge-success" style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}>
+              {savings}
+              {item.is_compressed ? ' · gzip' : ''}
+            </span>
+          ) : (
+            <span>
+              {formatBytes(item.original_size)}
+              {item.is_compressed ? ' · gzip' : ''}
+            </span>
+          )}
           <CountdownBadge expiresAt={item.expires_at} nowMs={nowMs} prefix="" compact />
         </div>
       </div>

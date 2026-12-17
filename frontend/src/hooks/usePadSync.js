@@ -253,9 +253,7 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
     connect();
 
     pollTimer = setInterval(async () => {
-      if (document.visibilityState !== 'visible') return;
-      // When WebSocket is open, poll every ~12s as sanity check; when closed (e.g. serverless), poll every 2.5s.
-      if (socketOpen && Math.random() > 0.22) return;
+      if (document.visibilityState !== 'visible' || socketOpen) return;
       try {
         const latest = await api.getPad(slug);
         if (!latest.unlocked) {
@@ -272,7 +270,7 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
           setExpired(true);
         }
       }
-    }, 2500);
+    }, 3000);
 
     return () => {
       closed = true;

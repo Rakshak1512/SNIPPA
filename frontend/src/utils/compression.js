@@ -241,7 +241,7 @@ export function compressLosslessGzip(bytes, filename, mimeType) {
   if (shouldSkipGzip(filename, mimeType)) {
     return { compressed: false, bytes };
   }
-  const gzipped = gzipSync(bytes, { level: 6 });
+  const gzipped = gzipSync(bytes, { level: 9 });
   if (gzipped.byteLength < bytes.byteLength) {
     return { compressed: true, bytes: gzipped };
   }
@@ -275,12 +275,12 @@ export async function prepareFileForUpload(file, { imageConverter } = {}) {
 
   const originalName = file.name || 'file';
   const originalMime = file.type || 'application/octet-stream';
-  const originalBytes = await readBlobAsUint8Array(file);
 
   if (isRasterImageFile(file)) {
     const ext = getFileExtension(originalName);
     if (ext === 'gif' || originalMime === 'image/gif') {
-      if (isAnimatedGif(originalBytes)) {
+      const gifBytes = await readBlobAsUint8Array(file);
+      if (isAnimatedGif(gifBytes)) {
         return {
           uploadBlob: file,
           uploadFilename: originalName,
@@ -288,6 +288,7 @@ export async function prepareFileForUpload(file, { imageConverter } = {}) {
           originalMime: 'image/gif',
           originalSize: file.size,
           storedSize: file.size,
+          preOptimizeSize: file.size,
           isCompressed: false,
           isImage: true,
           summary: 'Animated GIF preserved',
@@ -321,8 +322,9 @@ export async function prepareFileForUpload(file, { imageConverter } = {}) {
 
     // Keeping original because WebP was larger: strip JPEG EXIF/location metadata if JPEG
     const isJpeg = ext === 'jpg' || ext === 'jpeg' || originalMime === 'image/jpeg';
-    const cleanBytes = isJpeg ? stripJpegMetadata(originalBytes) : originalBytes;
-    const cleanBlob = new Blob([cleanBytes], { type: originalMime });
+    const cleanBlob = isJpeg
+      ? new Blob([stripJpegMetadata(await readBlobAsUint8Array(file))], { type: originalMime })
+      : file;
     return {
       uploadBlob: cleanBlob,
       uploadFilename: originalName,
@@ -337,7 +339,8 @@ export async function prepareFileForUpload(file, { imageConverter } = {}) {
     };
   }
 
-    // Non-image files: lossless gzip only when smaller
+  // Non-image files: lossless gzip only when smaller
+  const originalBytes = await readBlobAsUint8Array(file);
   const { compressed, bytes } = compressLosslessGzip(originalBytes, originalName, originalMime);
   if (compressed) {
     return {
@@ -399,7 +402,7 @@ export async function prepareFolderForUpload(folderName, entries) {
     if (rawTotalSize > 40 * 1024 * 1024) {
       throw new Error(`Folder "${cleanFolder}" exceeds 40 MB raw size limit.`);
     }
-    const level = shouldSkipGzip(entry.file.name, entry.file.type) ? 0 : 6;
+    const level = shouldSkipGzip(entry.file.name, entry.file.type) ? 0 : 9;
     zipTree[relPath] = [bytes, { level }];
     includedCount += 1;
   }

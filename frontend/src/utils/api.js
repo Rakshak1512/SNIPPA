@@ -53,7 +53,6 @@ async function request(path, { method = 'GET', body, slug, signal } = {}) {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers,
-    credentials: 'include',
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   });
@@ -85,6 +84,94 @@ export function resolveApiUrl(pathOrUrl) {
   if (!pathOrUrl) return '';
   if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
   return `${API_BASE_URL}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+}
+
+function parseXhrError(xhr, fallbackLabel) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(xhr.responseText || '{}');
+  } catch {
+    parsed = null;
+  }
+  const msg =
+    typeof parsed?.detail === 'string'
+      ? parsed.detail
+      : parsed?.message || `${fallbackLabel} (${xhr.status})`;
+  return new ApiError(msg, xhr.status, parsed?.detail);
+}
+
+function putBlobDirect(uploadUrl, blob, contentType, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl);
+    xhr.timeout = 60000;
+    if (contentType) {
+      xhr.setRequestHeader('Content-Type', contentType);
+    }
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && onProgress) {
+        onProgress(Math.min(94, Math.round((evt.loaded / evt.total) * 94)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(parseXhrError(xhr, 'Direct storage upload failed'));
+      }
+    };
+    xhr.ontimeout = () =>
+      reject(new ApiError('Upload timed out. Check your connection and try again.', 0));
+    xhr.onerror = () =>
+      reject(new ApiError('Network or CORS error while uploading to storage.', 0));
+    xhr.send(blob);
+  });
+}
+
+function uploadMultipart(slug, prepared, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}/api/pads/${encodeURIComponent(slug)}/files`);
+    xhr.timeout = 60000;
+    xhr.setRequestHeader('X-Client-Id', getClientId());
+    const token = getPadToken(slug);
+    if (token) xhr.setRequestHeader('X-Pad-Token', token);
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && onProgress) {
+        onProgress(Math.round((evt.loaded / evt.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText || '{}'));
+        } catch {
+          reject(new ApiError('Invalid server response after upload.', xhr.status));
+        }
+      } else {
+        reject(parseXhrError(xhr, 'Upload failed'));
+      }
+    };
+
+    xhr.ontimeout = () =>
+      reject(new ApiError('Upload timed out. Check your connection and try again.', 0));
+    xhr.onerror = () =>
+      reject(new ApiError('Network error while uploading file.', 0));
+
+    const form = new FormData();
+    form.append('file', prepared.uploadBlob, prepared.uploadFilename);
+    form.append('is_compressed', String(prepared.isCompressed));
+    form.append('original_filename', prepared.originalFilename);
+    form.append('original_mime', prepared.originalMime);
+    form.append('original_size', String(prepared.originalSize));
+    form.append(
+      'source_size',
+      String(prepared.preOptimizeSize ?? prepared.originalSize)
+    );
+    xhr.send(form);
+  });
 }
 
 export const api = {
@@ -122,51 +209,45 @@ export const api = {
       method: 'DELETE',
       slug,
     }),
-  uploadFileWithProgress: (slug, prepared, onProgress) =>
-    new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/api/pads/${encodeURIComponent(slug)}/files`);
-      xhr.withCredentials = true;
-      xhr.setRequestHeader('X-Client-Id', getClientId());
-      const token = getPadToken(slug);
-      if (token) xhr.setRequestHeader('X-Pad-Token', token);
+  uploadFileWithProgress: async (slug, prepared, onProgress) => {
+    let init = null;
+    try {
+      init = await request(`/api/pads/${encodeURIComponent(slug)}/files/upload-url`, {
+        method: 'POST',
+        slug,
+        body: {
+          filename: prepared.originalFilename || prepared.uploadFilename,
+          mime_type: prepared.originalMime || 'application/octet-stream',
+          is_compressed: Boolean(prepared.isCompressed),
+          stored_size: prepared.storedSize ?? prepared.uploadBlob.size,
+          original_size: prepared.originalSize ?? prepared.uploadBlob.size,
+          source_size: prepared.preOptimizeSize ?? prepared.originalSize ?? prepared.uploadBlob.size,
+        },
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError && (err.status === 404 || err.status === 405))) {
+        throw err;
+      }
+    }
 
-      xhr.upload.onprogress = (evt) => {
-        if (evt.lengthComputable && onProgress) {
-          onProgress(Math.round((evt.loaded / evt.total) * 100));
+    if (init?.upload_url) {
+      try {
+        await putBlobDirect(init.upload_url, prepared.uploadBlob, init.content_type, onProgress);
+        const item = await request(`/api/pads/${encodeURIComponent(slug)}/files/confirm`, {
+          method: 'POST',
+          slug,
+          body: { confirm_token: init.confirm_token },
+        });
+        onProgress?.(100);
+        return item;
+      } catch (err) {
+        // Fallback to multipart if direct storage PUT is blocked on smaller payloads
+        if (!(err instanceof ApiError && err.status === 0 && prepared.uploadBlob.size <= 4 * 1024 * 1024)) {
+          throw err;
         }
-      };
+      }
+    }
 
-      xhr.onload = () => {
-        let parsed = null;
-        try {
-          parsed = JSON.parse(xhr.responseText || '{}');
-        } catch {
-          parsed = null;
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(parsed);
-        } else {
-          const msg =
-            typeof parsed?.detail === 'string'
-              ? parsed.detail
-              : `Upload failed (${xhr.status})`;
-          reject(new ApiError(msg, xhr.status, parsed?.detail));
-        }
-      };
-
-      xhr.onerror = () => reject(new ApiError('Network error while uploading file.', 0));
-
-      const form = new FormData();
-      form.append('file', prepared.uploadBlob, prepared.uploadFilename);
-      form.append('is_compressed', String(prepared.isCompressed));
-      form.append('original_filename', prepared.originalFilename);
-      form.append('original_mime', prepared.originalMime);
-      form.append('original_size', String(prepared.originalSize));
-      form.append(
-        'source_size',
-        String(prepared.preOptimizeSize ?? prepared.originalSize)
-      );
-      xhr.send(form);
-    }),
+    return uploadMultipart(slug, prepared, onProgress);
+  },
 };

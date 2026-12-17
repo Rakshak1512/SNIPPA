@@ -1,18 +1,9 @@
-import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, HardDrive, LogIn, WifiOff } from 'lucide-react';
-import { getStoredSession } from '../utils/driveApi.js';
+import { ArrowLeft, WifiOff } from 'lucide-react';
 
 export function Header({ online }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [session, setSession] = useState(() => getStoredSession());
-
-  useEffect(() => {
-    const sync = () => setSession(getStoredSession());
-    window.addEventListener('snippa-auth-change', sync);
-    return () => window.removeEventListener('snippa-auth-change', sync);
-  }, []);
 
   const isHome = location.pathname === '/';
   const hasInAppHistory =
@@ -55,16 +46,6 @@ export function Header({ online }) {
               <WifiOff size={13} />
               Offline
             </span>
-          )}
-          <Link to="/drive" className="btn btn-sm">
-            <HardDrive size={14} />
-            <span>Drive</span>
-          </Link>
-          {!session?.access_token && location.pathname !== '/auth' && (
-            <Link to="/auth" className="btn btn-sm btn-primary">
-              <LogIn size={14} />
-              <span>Sign in</span>
-            </Link>
           )}
         </div>
       </div>

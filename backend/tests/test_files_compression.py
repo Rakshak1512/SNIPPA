@@ -159,3 +159,43 @@ def test_supports_empty_and_arbitrary_files_with_source_size(client):
     assert img_res.status_code == 201
     assert img_res.json()["original_size"] == 5000
     assert img_res.json()["stored_size"] == len(webp_bytes)
+
+
+def test_direct_signed_upload_and_confirm_flow(client, fake_storage):
+    client.get("/api/pads/direct-up")
+
+    raw_text = (b"Direct signed upload compression test line. " * 25)
+    gz_bytes = gzip.compress(raw_text)
+
+    init_res = client.post(
+        "/api/pads/direct-up/files/upload-url",
+        json={
+            "filename": "notes.txt",
+            "mime_type": "text/plain",
+            "is_compressed": True,
+            "stored_size": len(gz_bytes),
+            "original_size": len(raw_text),
+            "source_size": len(raw_text),
+        },
+    )
+    assert init_res.status_code == 200
+    init_data = init_res.json()
+    assert init_data["upload_url"].startswith("https://storage.example.test/upload/")
+    assert init_data["confirm_token"]
+
+    storage_path = init_data["upload_url"].split("/upload/", 1)[1]
+    fake_storage.upload_bytes(storage_path, gz_bytes, content_type=init_data["content_type"])
+
+    confirm_res = client.post(
+        "/api/pads/direct-up/files/confirm",
+        json={"confirm_token": init_data["confirm_token"]},
+    )
+    assert confirm_res.status_code == 201
+    confirmed = confirm_res.json()
+    assert confirmed["original_filename"] == "notes.txt"
+    assert confirmed["original_size"] == len(raw_text)
+    assert confirmed["stored_size"] == len(gz_bytes)
+
+    dl_res = client.get(confirmed["download_url"])
+    assert dl_res.status_code == 200
+    assert dl_res.content == raw_text

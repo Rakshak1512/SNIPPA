@@ -395,3 +395,21 @@ def verify_cleanup_secret(provided: Optional[str], expected: str) -> bool:
     if not provided or not expected:
         return False
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
+def create_upload_confirm_token(payload_data: Dict[str, Any], secret: str, ttl_seconds: int = 300) -> str:
+    data = {
+        **payload_data,
+        "typ": "up_confirm",
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    return _sign_payload(data, secret)
+
+
+def verify_upload_confirm_token(token: str, pad_id: str, secret: str) -> Optional[Dict[str, Any]]:
+    payload = _verify_payload(token, secret)
+    if not payload or payload.get("typ") != "up_confirm":
+        return None
+    if payload.get("pad_id") != pad_id:
+        return None
+    return payload
