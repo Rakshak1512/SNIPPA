@@ -487,7 +487,10 @@ export default function PadPage({ online }) {
     <main className="pad-page">
       <section className="pad-toolbar" aria-label="Pad actions">
         <div className="pad-identity">
-          <h1 className="pad-slug-title">/{pad.slug}</h1>
+          <h1 className="pad-slug-title">
+            <span style={{ color: 'var(--accent-hover)' }}>/</span>
+            {pad.slug}
+          </h1>
           <span className={`badge ${syncBadgeClass}`} role="status">
             {wsConnected && saveStatus === 'saved' && <span className="pulse-dot" aria-hidden="true" />}
             <span>{syncBadgeLabel}</span>

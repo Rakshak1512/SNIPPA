@@ -1,14 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Clock, Lock, Shuffle, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, Clock, FileArchive, Lock, Sparkles, Wifi } from 'lucide-react';
 import { isValidPadSlug, normalizePadInput } from '../utils/format.js';
-
-function makeRandomSlug() {
-  const words = ['swift', 'cobalt', 'amber', 'nova', 'pulse', 'zenith', 'prism', 'spark'];
-  const adj = words[Math.floor(Math.random() * words.length)];
-  const rand = Math.random().toString(36).slice(2, 7);
-  return `${adj}-${rand}`;
-}
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -28,104 +21,147 @@ export default function HomePage() {
 
   return (
     <main className="home-main">
-      <section className="home-hero">
-        <span className="badge badge-accent">
-          <Sparkles size={13} aria-hidden="true" />
-          No login &middot; Auto-deletes in 24 hours
-        </span>
+      <div className="home-stage">
+        <section className="home-intro">
+          <span className="badge badge-accent">
+            <Sparkles size={13} aria-hidden="true" />
+            Zero accounts &middot; Self-destructs in 24h
+          </span>
 
-        <h1 className="home-title">Instant notes &amp; files at any URL.</h1>
-        <p className="home-subtitle">
-          Pick a pad name, share the link or QR code, and sync text, images, and files across
-          devices in real time.
-        </p>
-
-        <div className="pad-opener-card">
-          <form className="pad-opener-form" onSubmit={handleOpen} noValidate>
-            <div className="slug-input-wrap">
-              <span className="slug-prefix" aria-hidden="true">snippa /</span>
-              <input
-                type="text"
-                className="slug-input"
-                value={rawInput}
-                onChange={(e) => {
-                  setRawInput(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="project-notes"
-                aria-label="Pad name"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                maxLength={64}
-              />
-            </div>
-
-            {error && (
-              <p style={{ margin: 0, color: 'var(--danger)', fontSize: '0.84rem', textAlign: 'left' }} role="alert">
-                {error}
-              </p>
-            )}
-
-            <div className="opener-actions">
-              <button type="submit" className="btn btn-primary">
-                <span>Open pad</span>
-                <ArrowRight size={16} />
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => navigate(`/${makeRandomSlug()}`)}
-              >
-                <Shuffle size={15} />
-                <span>Random pad</span>
-              </button>
-            </div>
-          </form>
-
-          <p className="home-notice">
-            <Lock size={13} aria-hidden="true" />
-            <span>
-              Anyone who knows a pad name can access an unprotected pad. Add an optional password
-              once inside.
-            </span>
+          <h1 className="home-title">Instant workspace at any URL.</h1>
+          <p className="home-subtitle">
+            Type any path to spin up a live pad for notes, images, folders, and ZIP archives. Syncs
+            across devices and vanishes permanently after 24 hours.
           </p>
+
+          <div className="pad-opener-card">
+            <form className="pad-opener-form" onSubmit={handleOpen} noValidate>
+              <div className="slug-dock">
+                <div className="slug-input-wrap">
+                  <span className="slug-prefix" aria-hidden="true">snippa /</span>
+                  <input
+                    type="text"
+                    className="slug-input"
+                    value={rawInput}
+                    onChange={(e) => {
+                      setRawInput(e.target.value);
+                      if (error) setError('');
+                    }}
+                    placeholder="project-notes"
+                    aria-label="Pad name"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={64}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary slug-submit-btn">
+                  <span>Open pad</span>
+                  <ArrowRight size={16} />
+                </button>
+              </div>
+
+              {error && (
+                <p style={{ margin: 0, color: 'var(--danger)', fontSize: '0.84rem', textAlign: 'left' }} role="alert">
+                  {error}
+                </p>
+              )}
+            </form>
+
+            <p className="home-notice">
+              <Lock size={13} aria-hidden="true" />
+              <span>
+                Anyone who knows a pad name can open an unprotected pad. Lock anytime with Argon2.
+              </span>
+            </p>
+          </div>
+        </section>
+
+        <aside className="home-showcase" aria-hidden="true">
+          <div className="showcase-window">
+            <div className="showcase-topbar">
+              <div className="showcase-dots">
+                <span />
+                <span />
+                <span />
+              </div>
+              <span className="showcase-url">
+                <span>/</span>sprint-handoff
+              </span>
+              <span className="badge badge-success" style={{ padding: '0.14rem 0.5rem', fontSize: '0.7rem' }}>
+                <span className="pulse-dot" />
+                Live
+              </span>
+            </div>
+
+            <div className="showcase-meta">
+              <span className="badge" style={{ fontSize: '0.7rem' }}>
+                <Clock size={11} />
+                23h 59m remaining
+              </span>
+              <span className="badge badge-accent" style={{ fontSize: '0.7rem' }}>
+                <Lock size={11} />
+                Argon2 Ready
+              </span>
+            </div>
+
+            <div className="showcase-editor">
+              <div className="showcase-line">
+                <span className="showcase-ln">01</span>
+                <span className="showcase-code"># Release checklist — evening build</span>
+              </div>
+              <div className="showcase-line">
+                <span className="showcase-ln">02</span>
+                <span>Paste screenshots, raw notes, or drop folders.</span>
+              </div>
+              <div className="showcase-line">
+                <span className="showcase-ln">03</span>
+                <span>Conflict-safe sync across open tabs &amp; devices.</span>
+              </div>
+            </div>
+
+            <div className="showcase-files">
+              <div className="showcase-file-row">
+                <FileArchive size={15} color="var(--warning)" />
+                <span className="showcase-file-name">release-assets.zip</span>
+                <span className="badge badge-success" style={{ fontSize: '0.68rem', padding: '0.1rem 0.42rem' }}>
+                  4.8 MB &rarr; 1.6 MB (-67%)
+                </span>
+              </div>
+              <div className="showcase-file-row">
+                <Wifi size={15} color="var(--accent-hover)" />
+                <span className="showcase-file-name">mockup-preview.webp</span>
+                <span className="badge badge-success" style={{ fontSize: '0.68rem', padding: '0.1rem 0.42rem' }}>
+                  2.1 MB &rarr; 390 KB (-81%)
+                </span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <section className="spec-strip" aria-label="Core guarantees">
+        <div className="spec-item">
+          <span className="spec-num">01</span>
+          <div>
+            <h2>Real-time, zero silent loss</h2>
+            <p>Auto-saves while typing and surfaces concurrent edits instead of overwriting them.</p>
+          </div>
         </div>
-      </section>
-
-      <section className="feature-grid" aria-label="Key capabilities">
-        <article className="feature-card">
-          <div className="feature-icon" aria-hidden="true">
-            <Zap size={17} />
+        <div className="spec-item">
+          <span className="spec-num">02</span>
+          <div>
+            <h2>Automatic optimization</h2>
+            <p>WebP image shrinking, EXIF location stripping, lossless gzip, and instant folder zipping.</p>
           </div>
-          <h2>Live sync, zero silent loss</h2>
-          <p>
-            Changes auto-save as you type and sync live between devices, surfacing conflicts
-            instead of silently overwriting edits.
-          </p>
-        </article>
-
-        <article className="feature-card">
-          <div className="feature-icon" aria-hidden="true">
-            <Lock size={17} />
+        </div>
+        <div className="spec-item">
+          <span className="spec-num">03</span>
+          <div>
+            <h2>Strict 24-hour burn</h2>
+            <p>Pads, notes, passwords, and private bucket files auto-delete 24 hours after creation.</p>
           </div>
-          <h2>Smart compression &amp; privacy</h2>
-          <p>
-            Images optimize to WebP with location metadata stripped; text files use lossless gzip,
-            and optional passwords use Argon2.
-          </p>
-        </article>
-
-        <article className="feature-card">
-          <div className="feature-icon" aria-hidden="true">
-            <Clock size={17} />
-          </div>
-          <h2>Mandatory 24-hour expiry</h2>
-          <p>
-            Every pad, note, password, and file expires 24 hours after creation. Editing never
-            extends the timer.
-          </p>
-        </article>
+        </div>
       </section>
     </main>
   );
