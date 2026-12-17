@@ -2,8 +2,10 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Header } from './components/Header.jsx';
 import { useOnlineStatus } from './hooks/useOnlineStatus.js';
+import HomePage from './pages/HomePage.jsx';
 
-const HomePage = lazy(() => import('./pages/HomePage.jsx'));
+export const prefetchPadPage = () => import('./pages/PadPage.jsx');
+
 const PadPage = lazy(() => import('./pages/PadPage.jsx'));
 const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
 const DrivePage = lazy(() => import('./pages/DrivePage.jsx'));

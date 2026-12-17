@@ -55,23 +55,25 @@ async def get_or_create_pad(
             purge_pad_and_files(repo, storage, existing["id"])
         return repo.create_pad(clean_slug), True
 
-    pad, is_new = await run_in_threadpool(_load_or_create)
-    protected = bool(pad.get("password_hash"))
-    unlocked = True
+    def _fetch_pad_and_usage():
+        pad_row, is_new = _load_or_create()
+        protected = bool(pad_row.get("password_hash"))
+        unlocked = True
+        if protected:
+            token = extract_pad_token(request, clean_slug)
+            unlocked = verify_pad_token(
+                token,
+                pad_id=pad_row["id"],
+                pw_version=int(pad_row["pw_version"]),
+                secret=settings.pad_token_secret,
+            )
+        used_bytes = 0
+        file_count = 0
+        if unlocked and not is_new:
+            used_bytes, file_count = repo.get_pad_usage_summary(pad_row["id"])
+        return pad_row, protected, unlocked, used_bytes, file_count
 
-    if protected:
-        token = extract_pad_token(request, clean_slug)
-        unlocked = verify_pad_token(
-            token,
-            pad_id=pad["id"],
-            pw_version=int(pad["pw_version"]),
-            secret=settings.pad_token_secret,
-        )
-
-    used_bytes = 0
-    file_count = 0
-    if unlocked and not is_new:
-        used_bytes, file_count = await run_in_threadpool(repo.get_pad_usage_summary, pad["id"])
+    pad, protected, unlocked, used_bytes, file_count = await run_in_threadpool(_fetch_pad_and_usage)
 
     response.headers["Cache-Control"] = "no-store"
     return PadStateResponse(

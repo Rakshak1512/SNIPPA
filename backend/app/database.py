@@ -2,6 +2,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 from supabase import Client, ClientOptions, create_client
 
 from app.config import Settings, get_settings
@@ -25,42 +26,62 @@ def parse_iso(value: Any) -> datetime:
     raise ValueError(f"Unsupported datetime value: {value!r}")
 
 
-_thread_local = threading.local()
+_client_lock = threading.Lock()
+_cached_client: Optional[Client] = None
+_cached_key: Optional[Tuple[str, str]] = None
+_shared_http_client: Optional[httpx.Client] = None
 
 
 def _client_cache_clear() -> None:
-    global _thread_local
-    _thread_local = threading.local()
+    global _cached_client, _cached_key, _shared_http_client
+    with _client_lock:
+        _cached_client = None
+        _cached_key = None
+        if _shared_http_client is not None:
+            try:
+                _shared_http_client.close()
+            except Exception:
+                pass
+            _shared_http_client = None
 
 
 def get_supabase_client() -> Client:
     """
-    Return a thread-local Supabase client so concurrent FastAPI worker threads
-    never share a single non-thread-safe httpx.Client connection pool.
+    Return a shared Supabase client backed by a thread-safe keep-alive httpx.Client
+    connection pool so worker threads reuse warm TLS/TCP sockets instead of repeating
+    cold DNS/TLS handshakes per thread.
     """
+    global _cached_client, _cached_key, _shared_http_client
     settings = get_settings()
     if not settings.supabase_url or not settings.supabase_service_role_key:
         raise RuntimeError(
             "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in the environment."
         )
-    cached_key = (settings.supabase_url, settings.supabase_service_role_key)
-    client = getattr(_thread_local, "client", None)
-    client_key = getattr(_thread_local, "client_key", None)
-    if client is None or client_key != cached_key:
-        options = ClientOptions(
-            auto_refresh_token=False,
-            persist_session=False,
-            postgrest_client_timeout=15,
-            storage_client_timeout=30,
-        )
-        client = create_client(
-            settings.supabase_url,
-            settings.supabase_service_role_key,
-            options=options,
-        )
-        _thread_local.client = client
-        _thread_local.client_key = cached_key
-    return client
+    key = (settings.supabase_url, settings.supabase_service_role_key)
+    with _client_lock:
+        if _cached_client is None or _cached_key != key:
+            _shared_http_client = httpx.Client(
+                limits=httpx.Limits(
+                    max_connections=40,
+                    max_keepalive_connections=20,
+                    keepalive_expiry=60.0,
+                ),
+                timeout=httpx.Timeout(20.0, connect=8.0),
+            )
+            options = ClientOptions(
+                auto_refresh_token=False,
+                persist_session=False,
+                postgrest_client_timeout=15,
+                storage_client_timeout=30,
+                httpx_client=_shared_http_client,
+            )
+            _cached_client = create_client(
+                settings.supabase_url,
+                settings.supabase_service_role_key,
+                options=options,
+            )
+            _cached_key = key
+        return _cached_client
 
 
 get_supabase_client.cache_clear = _client_cache_clear  # type: ignore[attr-defined]

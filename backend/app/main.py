@@ -113,6 +113,16 @@ def create_app() -> FastAPI:
                     pass
                 await asyncio.sleep(600)
 
+        if not is_test_env and settings.supabase_url and settings.supabase_service_role_key:
+            try:
+                repo = get_pad_repo(settings)
+                if hasattr(repo, "client"):
+                    await run_in_threadpool(
+                        lambda: repo.client.table("pads").select("id").limit(1).execute()
+                    )
+            except Exception:
+                pass
+
         if not is_serverless and not is_test_env:
             cleanup_task = asyncio.create_task(_background_cleanup_loop())
         try:

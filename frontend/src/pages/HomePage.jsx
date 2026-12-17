@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Lock, Sparkles } from 'lucide-react';
+import { prefetchPadPage } from '../App.jsx';
 import { isValidPadSlug, normalizePadInput } from '../utils/format.js';
 
 export default function HomePage() {
@@ -42,7 +43,11 @@ export default function HomePage() {
                   type="text"
                   className="slug-input"
                   value={rawInput}
+                  onFocus={() => {
+                    prefetchPadPage();
+                  }}
                   onChange={(e) => {
+                    prefetchPadPage();
                     setRawInput(e.target.value);
                     if (error) setError('');
                   }}
