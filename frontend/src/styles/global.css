@@ -67,6 +67,9 @@ a {
   z-index: 30;
   background: rgba(10, 12, 11, 0.96);
   border-bottom: 1px solid var(--border);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 .header-inner {
@@ -823,8 +826,8 @@ a {
 /* Toast */
 .toast-container {
   position: fixed;
-  bottom: 1rem;
-  right: 1rem;
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  right: max(1rem, env(safe-area-inset-right, 0px));
   z-index: 80;
   display: flex;
   flex-direction: column;
@@ -847,7 +850,7 @@ a {
 
 .site-footer {
   border-top: 1px solid var(--border);
-  padding: 0.9rem 1rem;
+  padding: 0.9rem 1rem max(0.9rem, env(safe-area-inset-bottom, 0px));
   text-align: center;
   font-size: 0.8rem;
   color: var(--text-muted);

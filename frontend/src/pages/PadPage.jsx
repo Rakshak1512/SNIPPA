@@ -255,7 +255,7 @@ export default function PadPage({ online }) {
         }
       };
 
-      const concurrency = Math.min(2, jobs.length);
+      const concurrency = Math.min(3, jobs.length);
       let cursor = 0;
       await Promise.all(
         Array.from({ length: concurrency }, async () => {

@@ -241,7 +241,7 @@ export function compressLosslessGzip(bytes, filename, mimeType) {
   if (shouldSkipGzip(filename, mimeType)) {
     return { compressed: false, bytes };
   }
-  const gzipped = gzipSync(bytes, { level: 9 });
+  const gzipped = gzipSync(bytes, { level: 5 });
   if (gzipped.byteLength < bytes.byteLength) {
     return { compressed: true, bytes: gzipped };
   }
@@ -402,7 +402,7 @@ export async function prepareFolderForUpload(folderName, entries) {
     if (rawTotalSize > 40 * 1024 * 1024) {
       throw new Error(`Folder "${cleanFolder}" exceeds 40 MB raw size limit.`);
     }
-    const level = shouldSkipGzip(entry.file.name, entry.file.type) ? 0 : 9;
+    const level = shouldSkipGzip(entry.file.name, entry.file.type) ? 0 : 5;
     zipTree[relPath] = [bytes, { level }];
     includedCount += 1;
   }
