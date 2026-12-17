@@ -391,7 +391,7 @@ export default function PadPage({ online }) {
     );
   }
 
-  if (expired || (pad?.expires_at && new Date(pad.expires_at).getTime() <= nowMs)) {
+  if (expired || (pad?.expires_at && new Date(pad.expires_at).getTime() <= Date.now())) {
     return (
       <main className="pad-page">
         <div className="locked-card">

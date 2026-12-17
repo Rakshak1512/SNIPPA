@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Lock, Sparkles } from 'lucide-react';
-import { prefetchPadPage } from '../App.jsx';
 import { isValidPadSlug, normalizePadInput } from '../utils/format.js';
+
+const prefetchPadPage = () => import('./PadPage.jsx');
 
 export default function HomePage() {
   const navigate = useNavigate();
