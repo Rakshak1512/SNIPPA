@@ -16,8 +16,9 @@ Instant, zero-login ephemeral online pads for notes, images, and files — with 
 ├── backend/                    # Service 1: FastAPI API & WebSocket server
 │   ├── .env.example            # Backend-only environment template
 │   ├── Dockerfile
-│   ├── pyproject.toml
+│   ├── pyproject.toml          # Dependencies, Vercel FastAPI entrypoint, pytest config
 │   ├── requirements.txt
+│   ├── requirements-dev.txt
 │   ├── app/
 │   │   ├── main.py             # FastAPI app, CORS, security headers
 │   │   ├── config.py           # Environment settings
@@ -147,7 +148,7 @@ Deploy `backend` and `frontend` as **two separate Vercel projects** from the sam
 ### 1. Deploy Backend Service on Vercel
 1. In [Vercel](https://vercel.com), click **Add New → Project** and import your GitHub repo.
 2. Set **Root Directory** to `backend`.
-   - [`backend/vercel.json`](backend/vercel.json) and [`backend/api/index.py`](backend/api/index.py) configure the FastAPI ASGI serverless function automatically.
+   - [`backend/pyproject.toml`](backend/pyproject.toml) configures `[project] dependencies` and `[tool.vercel] entrypoint = "app.main:app"` for Vercel's native FastAPI runtime automatically.
 3. Add the backend environment variables from `backend/.env.example`:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
