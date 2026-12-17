@@ -5,7 +5,7 @@ from postgrest.exceptions import APIError as PostgrestAPIError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
-from app.routers import files, health, internal, pads
+from app.routers import auth, drive, files, health, internal, pads, shares
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -62,6 +62,11 @@ def create_app() -> FastAPI:
                     "detail": "Database constraint still requires lowercase pad names. Run supabase/migrate_exact_case.sql in Supabase SQL Editor."
                 },
             )
+        if "23505" in msg or "duplicate key" in msg.lower():
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"detail": "A duplicate item with that name already exists."},
+            )
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"detail": "Database request failed. Check Supabase configuration and schema."},
@@ -93,6 +98,9 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(drive.router)
+    app.include_router(shares.router)
     app.include_router(pads.router)
     app.include_router(files.router)
     app.include_router(internal.router)

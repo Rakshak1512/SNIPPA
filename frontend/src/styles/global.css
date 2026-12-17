@@ -831,9 +831,40 @@ a {
   }
 }
 
+/* Drive Dashboard */
+.drive-layout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.drive-sidebar {
+  position: sticky;
+  top: 72px;
+}
+
+.drive-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem;
+}
+
 @media (max-width: 900px) {
-  .pad-grid {
+  .pad-grid,
+  .drive-layout {
     grid-template-columns: 1fr;
+  }
+  .drive-sidebar {
+    position: static;
   }
   .pad-textarea {
     min-height: 320px;

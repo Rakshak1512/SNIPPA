@@ -77,8 +77,9 @@ Instant, zero-login ephemeral online pads for notes, images, and files — with 
 ### 1. Supabase Project Setup
 1. Create a free project at [supabase.com](https://supabase.com).
 2. Open **SQL Editor** and run [`supabase/schema.sql`](supabase/schema.sql).
-3. Run [`supabase/seed_verify.sql`](supabase/seed_verify.sql) to confirm tables, RLS, indexes, the private `snippa-files` bucket, and the `snippa-cleanup-every-10m` cron job exist.
-4. From **Project Settings → API**, copy your **Project URL** and **`service_role` secret key**.
+3. Run [`supabase/migrations/20261217_drive_storage.sql`](supabase/migrations/20261217_drive_storage.sql) to add SNIPPA Drive tables (`folders`, `files`, `text_snippets`, `shared_links`, `file_activity`), user-scoped RLS policies, and the 50 MB `snippa-files` Storage bucket policies.
+4. Run [`supabase/seed_verify.sql`](supabase/seed_verify.sql) to confirm all tables, RLS, indexes, the private `snippa-files` bucket, and the `snippa-cleanup-every-10m` cron job exist.
+5. From **Project Settings → API**, copy your **Project URL** and **`service_role` secret key**.
 
 ### 2. Backend Setup (FastAPI)
 ```bash

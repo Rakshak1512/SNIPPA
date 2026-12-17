@@ -5,6 +5,9 @@ import { useOnlineStatus } from './hooks/useOnlineStatus.js';
 
 const HomePage = lazy(() => import('./pages/HomePage.jsx'));
 const PadPage = lazy(() => import('./pages/PadPage.jsx'));
+const AuthPage = lazy(() => import('./pages/AuthPage.jsx'));
+const DrivePage = lazy(() => import('./pages/DrivePage.jsx'));
+const SharePage = lazy(() => import('./pages/SharePage.jsx'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
 
 export default function App() {
@@ -23,12 +26,15 @@ export default function App() {
         >
           <Routes>
             <Route path="/" element={<HomePage />} />
+            <Route path="/auth" element={<AuthPage />} />
+            <Route path="/drive" element={<DrivePage />} />
+            <Route path="/s/:token" element={<SharePage />} />
             <Route path="/:slug" element={<PadPage online={online} />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
         <footer className="site-footer">
-          SNIPPA &middot; Ephemeral 24-hour pads &middot; Private encrypted storage &amp; automatic deletion
+          SNIPPA &middot; Ephemeral 24-hour pads &amp; private Supabase Drive
         </footer>
       </div>
     </BrowserRouter>

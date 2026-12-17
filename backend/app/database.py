@@ -340,4 +340,23 @@ class SupabasePadRepository:
                 break
             offset += page_size
 
+        # Include authenticated user Drive files so pad cleanup never flags them as orphans
+        try:
+            offset = 0
+            while True:
+                res = (
+                    self.client.table("files")
+                    .select("storage_path")
+                    .range(offset, offset + page_size - 1)
+                    .execute()
+                )
+                batch = res.data or []
+                for row in batch:
+                    known.add(row["storage_path"])
+                if len(batch) < page_size:
+                    break
+                offset += page_size
+        except Exception:
+            pass
+
         return known

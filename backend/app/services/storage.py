@@ -33,6 +33,9 @@ class SupabaseStorageService:
     def download_bytes(self, storage_path: str) -> bytes:
         return self.client.storage.from_(self.bucket).download(storage_path)
 
+    def copy_object(self, source_path: str, dest_path: str) -> None:
+        self.client.storage.from_(self.bucket).copy(source_path, dest_path)
+
     def create_signed_url(
         self,
         storage_path: str,

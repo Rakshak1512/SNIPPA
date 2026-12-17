@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     frontend_origins: str = "http://localhost:5173"
     environment: str = "development"
 
-    max_file_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_file_size_bytes: int = 10 * 1024 * 1024  # 10 MB (anonymous pads)
+    max_drive_file_size_bytes: int = 50 * 1024 * 1024  # 50 MB (authenticated drive)
     max_pad_size_bytes: int = 50 * 1024 * 1024   # 50 MB
     max_text_length: int = 500_000
     signed_url_ttl_seconds: int = 60

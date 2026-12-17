@@ -1,12 +1,22 @@
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, HTTPException, Request, status
+from starlette.concurrency import run_in_threadpool
+from supabase import ClientOptions, create_client
 
 from app.config import Settings, get_settings
 from app.database import SupabasePadRepository, get_supabase_client
 from app.dev_store import get_local_dev_store
+from app.drive_repository import SupabaseDriveRepository
 from app.security import validate_pad_slug, verify_pad_token
 from app.services.storage import SupabaseStorageService
+
+
+@dataclass
+class AuthenticatedUser:
+    id: str
+    email: str
 
 
 def _use_local_dev_fallback(settings: Settings) -> bool:
@@ -22,6 +32,19 @@ def _use_local_dev_fallback(settings: Settings) -> bool:
     )
 
 
+def create_stateless_auth_client(settings: Settings):
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Supabase credentials are not configured.",
+        )
+    return create_client(
+        settings.supabase_url,
+        settings.supabase_service_role_key,
+        options=ClientOptions(auto_refresh_token=False, persist_session=False),
+    )
+
+
 def get_pad_repo(settings: Settings = Depends(get_settings)):
     if _use_local_dev_fallback(settings):
         repo, _ = get_local_dev_store(settings.pad_token_secret)
@@ -30,12 +53,59 @@ def get_pad_repo(settings: Settings = Depends(get_settings)):
     return SupabasePadRepository(client=client, settings=settings)
 
 
+def get_drive_repo(settings: Settings = Depends(get_settings)) -> SupabaseDriveRepository:
+    client = get_supabase_client()
+    return SupabaseDriveRepository(client=client)
+
+
 def get_storage_service(settings: Settings = Depends(get_settings)):
     if _use_local_dev_fallback(settings):
         _, storage = get_local_dev_store(settings.pad_token_secret)
         return storage
     client = get_supabase_client()
     return SupabaseStorageService(client=client, bucket=settings.supabase_storage_bucket)
+
+
+async def get_current_user(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> AuthenticatedUser:
+    auth_header = request.headers.get("authorization") or ""
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Sign in to access your SNIPPA Drive.",
+        )
+    token = auth_header[7:].strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token.",
+        )
+
+    def _verify():
+        auth_client = create_stateless_auth_client(settings)
+        return auth_client.auth.get_user(token)
+
+    try:
+        user_resp = await run_in_threadpool(_verify)
+        user_obj = getattr(user_resp, "user", None)
+        if not user_obj or not getattr(user_obj, "id", None):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired or invalid. Please sign in again.",
+            )
+        return AuthenticatedUser(
+            id=str(user_obj.id),
+            email=str(getattr(user_obj, "email", "") or ""),
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or invalid. Please sign in again.",
+        )
 
 
 def extract_pad_token(request: Request, slug: str) -> Optional[str]:
