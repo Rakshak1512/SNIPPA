@@ -60,6 +60,17 @@ router = APIRouter(prefix="/api/drive", tags=["drive"])
 
 PREVIEWABLE_CATEGORIES = frozenset({"image", "video", "audio"})
 
+CATEGORY_TO_STORAGE_DIR = {
+    "image": "images",
+    "document": "documents",
+    "spreadsheet": "documents",
+    "presentation": "documents",
+    "video": "videos",
+    "audio": "audio",
+    "archive": "archives",
+    "data": "other",
+}
+
 
 async def _read_bounded(upload: UploadFile, max_bytes: int) -> bytes:
     chunks = []
@@ -388,10 +399,13 @@ async def download_folder_zip(
 # --- Files ---
 @router.get("/files", response_model=DriveFileListResponse)
 async def list_files(
+    request: Request,
     folder_id: Optional[str] = Query(default=None),
     scope: str = Query(default="folder", pattern="^(folder|all)$"),
     category: Optional[str] = Query(default=None),
-    search: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=100),
+    sort_by: str = Query(default="created_at", pattern="^(created_at|file_name|file_size|updated_at)$"),
+    sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     limit: int = Query(default=24, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     user: AuthenticatedUser = Depends(get_current_user),
@@ -399,14 +413,19 @@ async def list_files(
     storage: SupabaseStorageService = Depends(get_storage_service),
     settings: Settings = Depends(get_settings),
 ) -> DriveFileListResponse:
+    enforce_rate_limit(request, bucket="drive_files_list", limit=120, window_seconds=60)
+    clean_folder_id = validate_uuid(folder_id, "folder ID") if folder_id else None
+
     def _fetch():
         filter_folder = scope == "folder" and not category and not (search and search.strip())
         rows, total = repo.list_files(
             user.id,
-            folder_id=folder_id,
+            folder_id=clean_folder_id,
             filter_folder=filter_folder,
             category=category,
             search=search,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
             limit=limit,
             offset=offset,
         )
@@ -480,7 +499,9 @@ async def upload_file(
                 )
 
         file_id = str(uuid.uuid4())
-        storage_path = f"users/{user.id}/{file_id}_{final_name}"
+        storage_dir = CATEGORY_TO_STORAGE_DIR.get(category, "other")
+        nested_prefix = "/".join(rel_segments) + "/" if rel_segments else ""
+        storage_path = f"{user.id}/{storage_dir}/{nested_prefix}{file_id}_{final_name}"
         storage.upload_bytes(storage_path, raw_bytes, content_type=safe_mime)
         try:
             created = repo.create_file({
@@ -602,7 +623,8 @@ async def copy_file(
 
         copy_name = _unique_copy_name(repo, user.id, target_id, record["file_name"])
         new_id = str(uuid.uuid4())
-        new_path = f"users/{user.id}/{new_id}_{copy_name}"
+        storage_dir = CATEGORY_TO_STORAGE_DIR.get(record["category"], "other")
+        new_path = f"{user.id}/{storage_dir}/{new_id}_{copy_name}"
         storage.copy_object(record["storage_path"], new_path)
         try:
             created = repo.create_file({

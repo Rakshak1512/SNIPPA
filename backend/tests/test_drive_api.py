@@ -111,6 +111,8 @@ class FakeDriveRepository:
         filter_folder: bool = True,
         category: Optional[str] = None,
         search: Optional[str] = None,
+        sort_by: str = "created_at",
+        sort_dir: str = "desc",
         limit: int = 24,
         offset: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
@@ -118,11 +120,17 @@ class FakeDriveRepository:
         if filter_folder:
             rows = [r for r in rows if r.get("folder_id") == folder_id]
         if category:
-            rows = [r for r in rows if r["category"] == category]
+            if category == "documents":
+                rows = [r for r in rows if r["category"] in ("document", "spreadsheet", "presentation")]
+            elif category == "other":
+                rows = [r for r in rows if r["category"] == "data"]
+            else:
+                rows = [r for r in rows if r["category"] == category]
         if search:
             q = search.strip().lower()
             rows = [r for r in rows if q in r["file_name"].lower()]
-        rows.sort(key=lambda r: r["created_at"], reverse=True)
+        col = sort_by if sort_by in ("created_at", "file_name", "file_size", "updated_at") else "created_at"
+        rows.sort(key=lambda r: r[col], reverse=(sort_dir != "asc"))
         return rows[offset : offset + limit], len(rows)
 
     def list_files_in_folders(self, user_id: str, folder_ids: List[str]):
@@ -316,7 +324,7 @@ def test_drive_auth_isolation_between_users(drive_env):
     )
     assert up.status_code == 201
     file_id = up.json()["id"]
-    assert up.json()["storage_path"].startswith("users/user-a/")
+    assert up.json()["storage_path"].startswith("user-a/documents/")
 
     # Switch to User B -> cannot see, move, copy, or delete User A's file
     active_user["user"] = AuthenticatedUser(id="user-b", email="bob@example.com")

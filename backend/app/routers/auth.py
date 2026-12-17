@@ -6,7 +6,9 @@ from app.dependencies import (
     AuthenticatedUser,
     create_stateless_auth_client,
     get_current_user,
+    get_drive_repo,
 )
+from app.drive_repository import SupabaseDriveRepository
 from app.drive_models import (
     AuthCredentialsRequest,
     AuthRefreshRequest,
@@ -52,7 +54,10 @@ async def signup(
 
     try:
         res = await run_in_threadpool(_run)
-        return _to_session_response(res)
+        session_resp = _to_session_response(res)
+        repo = get_drive_repo(settings)
+        await run_in_threadpool(repo.ensure_profile, session_resp.user.id, session_resp.user.email)
+        return session_resp
     except HTTPException:
         raise
     except Exception as exc:
@@ -90,7 +95,10 @@ async def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Email confirmation is pending or credentials are invalid.",
             )
-        return _to_session_response(res)
+        session_resp = _to_session_response(res)
+        repo = get_drive_repo(settings)
+        await run_in_threadpool(repo.ensure_profile, session_resp.user.id, session_resp.user.email)
+        return session_resp
     except HTTPException:
         raise
     except Exception as exc:

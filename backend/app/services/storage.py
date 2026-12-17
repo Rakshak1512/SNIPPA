@@ -21,7 +21,7 @@ class SupabaseStorageService:
         self.bucket = bucket
 
     def upload_bytes(self, storage_path: str, data: bytes, content_type: str) -> None:
-        self.client.storage.from_(self.bucket).upload(
+        res = self.client.storage.from_(self.bucket).upload(
             path=storage_path,
             file=data,
             file_options={
@@ -29,6 +29,8 @@ class SupabaseStorageService:
                 "upsert": "false",
             },
         )
+        if not res:
+            raise RuntimeError("Supabase Storage upload returned an empty response.")
 
     def download_bytes(self, storage_path: str) -> bytes:
         return self.client.storage.from_(self.bucket).download(storage_path)

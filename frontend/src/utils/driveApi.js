@@ -170,9 +170,20 @@ export const driveApi = {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
-  listFiles: ({ folderId = null, scope = 'folder', category = '', search = '', limit = 24, offset = 0 } = {}) => {
+  listFiles: ({
+    folderId = null,
+    scope = 'folder',
+    category = '',
+    search = '',
+    sortBy = 'created_at',
+    sortDir = 'desc',
+    limit = 24,
+    offset = 0,
+  } = {}) => {
     const params = new URLSearchParams({
       scope,
+      sort_by: sortBy,
+      sort_dir: sortDir,
       limit: String(limit),
       offset: String(offset),
     });

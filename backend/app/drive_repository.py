@@ -12,6 +12,28 @@ class SupabaseDriveRepository:
     def __init__(self, client: Client) -> None:
         self.client = client
 
+    # --- Profiles ---
+    def ensure_profile(self, user_id: str, email: str) -> Optional[Dict[str, Any]]:
+        try:
+            res = (
+                self.client.table("profiles")
+                .upsert({"id": user_id, "email": email}, on_conflict="id")
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception:
+            return None
+
+    def get_profile(self, user_id: str) -> Optional[Dict[str, Any]]:
+        res = (
+            self.client.table("profiles")
+            .select("*")
+            .eq("id", user_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
     # --- Folders ---
     def list_folders(
         self,
@@ -135,6 +157,8 @@ class SupabaseDriveRepository:
         filter_folder: bool = True,
         category: Optional[str] = None,
         search: Optional[str] = None,
+        sort_by: str = "created_at",
+        sort_dir: str = "desc",
         limit: int = 24,
         offset: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
@@ -145,12 +169,21 @@ class SupabaseDriveRepository:
             else:
                 query = query.eq("folder_id", folder_id)
         if category:
-            query = query.eq("category", category)
+            if category == "documents":
+                query = query.in_("category", ["document", "spreadsheet", "presentation"])
+            elif category == "other":
+                query = query.eq("category", "data")
+            else:
+                query = query.eq("category", category)
         safe_search = sanitize_search_query(search)
         if safe_search:
             query = query.ilike("file_name", f"%{safe_search}%")
+
+        allowed_sorts = {"created_at", "file_name", "file_size", "updated_at"}
+        order_col = sort_by if sort_by in allowed_sorts else "created_at"
+        order_desc = sort_dir.lower() != "asc"
         res = (
-            query.order("created_at", desc=True)
+            query.order(order_col, desc=order_desc)
             .range(offset, offset + limit - 1)
             .execute()
         )

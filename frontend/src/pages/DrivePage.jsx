@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  Archive,
   ChevronRight,
   Clock,
   Copy,
@@ -17,6 +18,7 @@ import {
   Image as ImageIcon,
   LogOut,
   Move,
+  Music,
   Plus,
   Search,
   Share2,
@@ -44,12 +46,14 @@ const MoveCopyModal = lazy(() => import('../components/MoveCopyModal.jsx'));
 const PAGE_SIZE = 24;
 
 const NAV_TABS = [
-  { id: 'all', label: 'All Files & Folders', icon: HardDrive },
+  { id: 'all', label: 'All Files', icon: HardDrive },
+  { id: 'recent', label: 'Recent Files', icon: Clock },
   { id: 'image', label: 'Images', icon: ImageIcon },
-  { id: 'document', label: 'Documents', icon: FileText },
+  { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'video', label: 'Videos', icon: Video },
-  { id: 'folders', label: 'Folders', icon: Folder },
-  { id: 'recent', label: 'Recent Uploads', icon: Clock },
+  { id: 'audio', label: 'Audio', icon: Music },
+  { id: 'archive', label: 'Archives', icon: Archive },
+  { id: 'folders', label: 'My Folders', icon: Folder },
   { id: 'snippets', label: 'Text Snippets', icon: StickyNote },
   { id: 'shares', label: 'Shared Links', icon: Share2 },
   { id: 'activity', label: 'Activity', icon: Activity },
@@ -62,6 +66,7 @@ export default function DrivePage() {
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sortOption, setSortOption] = useState('created_at:desc');
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 280);
@@ -124,9 +129,10 @@ export default function DrivePage() {
         activeTab === 'all' && !debouncedSearch.trim()
           ? 'folder'
           : 'all';
-      const categoryFilter = ['image', 'document', 'video'].includes(activeTab)
+      const categoryFilter = ['image', 'documents', 'video', 'audio', 'archive'].includes(activeTab)
         ? activeTab
         : '';
+      const [sortBy, sortDir] = sortOption.split(':');
 
       const [ov, flds, filesRes, snips, shs, acts] = await Promise.all([
         driveApi.overview(),
@@ -136,6 +142,8 @@ export default function DrivePage() {
           scope,
           category: categoryFilter,
           search: debouncedSearch,
+          sortBy,
+          sortDir,
           limit: PAGE_SIZE,
           offset: 0,
         }),
@@ -162,7 +170,7 @@ export default function DrivePage() {
     } finally {
       setLoading(false);
     }
-  }, [session?.access_token, activeTab, currentFolderId, debouncedSearch, navigate, pushToast]);
+  }, [session?.access_token, activeTab, currentFolderId, debouncedSearch, sortOption, navigate, pushToast]);
 
   useEffect(() => {
     loadDashboard();
@@ -171,13 +179,18 @@ export default function DrivePage() {
   const handleLoadMoreFiles = async () => {
     setLoadingMore(true);
     try {
-      const scope = activeTab === 'all' && !searchQuery.trim() ? 'folder' : 'all';
-      const categoryFilter = ['image', 'document', 'video'].includes(activeTab) ? activeTab : '';
+      const scope = activeTab === 'all' && !debouncedSearch.trim() ? 'folder' : 'all';
+      const categoryFilter = ['image', 'documents', 'video', 'audio', 'archive'].includes(activeTab)
+        ? activeTab
+        : '';
+      const [sortBy, sortDir] = sortOption.split(':');
       const res = await driveApi.listFiles({
         folderId: currentFolderId,
         scope,
         category: categoryFilter,
-        search: searchQuery,
+        search: debouncedSearch,
+        sortBy,
+        sortDir,
         limit: PAGE_SIZE,
         offset: files.length,
       });
@@ -452,7 +465,7 @@ export default function DrivePage() {
 
   const displayedFiles = activeTab === 'recent' ? overview?.recent_files || [] : files;
   const showFoldersBlock = (activeTab === 'all' || activeTab === 'folders') && childFolders.length > 0;
-  const showFilesBlock = ['all', 'image', 'document', 'video', 'recent'].includes(activeTab);
+  const showFilesBlock = ['all', 'image', 'documents', 'video', 'audio', 'archive', 'recent'].includes(activeTab);
 
   return (
     <main className="pad-page">
@@ -585,16 +598,32 @@ export default function DrivePage() {
                 ))}
               </div>
 
-              <div className="slug-input-wrap" style={{ minHeight: 38, minWidth: 220, flex: '0 1 280px' }}>
-                <Search size={14} color="var(--text-muted)" style={{ marginRight: '0.45rem' }} />
-                <input
-                  type="search"
-                  className="slug-input"
-                  style={{ fontFamily: 'var(--font-sans)', fontSize: '0.88rem', padding: '0.35rem 0' }}
-                  placeholder="Search files & snippets..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div className="slug-input-wrap" style={{ minHeight: 38, minWidth: 200, flex: '0 1 240px' }}>
+                  <Search size={14} color="var(--text-muted)" style={{ marginRight: '0.45rem' }} />
+                  <input
+                    type="search"
+                    className="slug-input"
+                    style={{ fontFamily: 'var(--font-sans)', fontSize: '0.88rem', padding: '0.35rem 0' }}
+                    placeholder="Search files & snippets..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                </div>
+                <select
+                  aria-label="Sort files"
+                  className="input"
+                  style={{ width: 'auto', minHeight: 38, padding: '0.35rem 0.65rem', fontSize: '0.85rem' }}
+                  value={sortOption}
+                  onChange={(e) => setSortOption(e.target.value)}
+                >
+                  <option value="created_at:desc">Newest first</option>
+                  <option value="created_at:asc">Oldest first</option>
+                  <option value="file_name:asc">Name A–Z</option>
+                  <option value="file_name:desc">Name Z–A</option>
+                  <option value="file_size:desc">Largest first</option>
+                  <option value="file_size:asc">Smallest first</option>
+                </select>
               </div>
             </div>
 
