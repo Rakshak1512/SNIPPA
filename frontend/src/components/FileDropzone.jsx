@@ -8,21 +8,33 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
   const folderInputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
 
-  const handleLooseFiles = (fileList) => {
-    if (!fileList || fileList.length === 0 || disabled) return;
-    onUploadItems({ looseFiles: Array.from(fileList), folders: [] });
-  };
-
-  const handleFolderPicked = (fileList) => {
+  const handleLooseFiles = async (inputEl) => {
+    const fileList = inputEl?.files;
     if (!fileList || fileList.length === 0 || disabled) return;
     const files = Array.from(fileList);
-    const firstRel = files[0]?.webkitRelativePath || '';
+    try {
+      await onUploadItems({ looseFiles: files, folders: [] });
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
+  };
+
+  const handleFolderPicked = async (inputEl) => {
+    const fileList = inputEl?.files;
+    if (!fileList || fileList.length === 0 || disabled) return;
+    const files = Array.from(fileList);
+    const firstRel = (files[0]?.webkitRelativePath || '').replace(/\\/g, '/');
     const folderName = firstRel.split('/')[0] || 'folder';
     const entries = files.map((file) => ({
-      path: file.webkitRelativePath || `${folderName}/${file.name}`,
+      path: (file.webkitRelativePath || `${folderName}/${file.name}`).replace(/\\/g, '/'),
       file,
     }));
-    onUploadItems({ looseFiles: [], folders: [{ name: folderName, entries }] });
+    try {
+      // Await full compression/upload BEFORE clearing input.value so Chromium keeps File handles valid
+      await onUploadItems({ looseFiles: [], folders: [{ name: folderName, entries }] });
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
   };
 
   const handleDrop = async (e) => {
@@ -31,7 +43,7 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
     if (disabled) return;
     const extracted = await extractDroppedItems(e.dataTransfer);
     if (extracted.looseFiles.length > 0 || extracted.folders.length > 0) {
-      onUploadItems(extracted);
+      await onUploadItems(extracted);
     }
   };
 
@@ -55,10 +67,7 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
           multiple
           hidden
           disabled={disabled}
-          onChange={(e) => {
-            handleLooseFiles(e.target.files);
-            e.target.value = '';
-          }}
+          onChange={(e) => handleLooseFiles(e.target)}
         />
         <input
           ref={folderInputRef}
@@ -68,10 +77,7 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
           multiple
           hidden
           disabled={disabled}
-          onChange={(e) => {
-            handleFolderPicked(e.target.files);
-            e.target.value = '';
-          }}
+          onChange={(e) => handleFolderPicked(e.target)}
         />
 
         <UploadCloud size={24} color="var(--accent)" aria-hidden="true" />

@@ -380,17 +380,34 @@ export async function prepareFolderForUpload(folderName, entries) {
   const cleanFolder = (folderName || 'folder').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'folder';
   const zipTree = {};
   let rawTotalSize = 0;
+  let includedCount = 0;
+  let skippedCount = 0;
 
   for (const entry of entries) {
-    const relPath = String(entry.path || entry.file.name).replace(/^\/+/, '');
-    rawTotalSize += entry.file.size;
+    const relPath = String(entry.path || entry.file.name)
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
+    let bytes;
+    try {
+      bytes = await readBlobAsUint8Array(entry.file);
+    } catch {
+      skippedCount += 1;
+      continue;
+    }
+    rawTotalSize += bytes.byteLength;
     // Cap raw folder input at 40 MB before compression to avoid browser OOM
     if (rawTotalSize > 40 * 1024 * 1024) {
-      throw new Error(`Folder "${cleanFolder}" is too large to compress in the browser.`);
+      throw new Error(`Folder "${cleanFolder}" exceeds 40 MB raw size limit.`);
     }
-    const bytes = await readBlobAsUint8Array(entry.file);
     const level = shouldSkipGzip(entry.file.name, entry.file.type) ? 0 : 6;
     zipTree[relPath] = [bytes, { level }];
+    includedCount += 1;
+  }
+
+  if (includedCount === 0) {
+    throw new Error(
+      `Could not read any files from "${cleanFolder}". Check folder permissions or avoid broken symlinks.`
+    );
   }
 
   const zipped = zipSync(zipTree);
@@ -400,6 +417,7 @@ export async function prepareFolderForUpload(folderName, entries) {
 
   const zipFilename = `${cleanFolder}.zip`;
   const zipBlob = new Blob([zipped], { type: 'application/zip' });
+  const skipNote = skippedCount > 0 ? `, ${skippedCount} unreadable skipped` : '';
   return {
     uploadBlob: zipBlob,
     uploadFilename: zipFilename,
@@ -410,7 +428,7 @@ export async function prepareFolderForUpload(folderName, entries) {
     preOptimizeSize: rawTotalSize,
     isCompressed: false,
     isImage: false,
-    summary: `Folder compressed (${entries.length} ${entries.length === 1 ? 'file' : 'files'})`,
+    summary: `Folder compressed (${includedCount} ${includedCount === 1 ? 'file' : 'files'}${skipNote})`,
   };
 }
 
@@ -428,11 +446,19 @@ async function readDirectoryEntryRecursive(dirEntry, prefix) {
     if (!batch || batch.length === 0) break;
     for (const child of batch) {
       if (child.isFile) {
-        const file = await new Promise((resolve, reject) => child.file(resolve, reject));
-        collected.push({ path: `${prefix}/${child.name}`, file });
+        try {
+          const file = await new Promise((resolve, reject) => child.file(resolve, reject));
+          collected.push({ path: `${prefix}/${child.name}`, file });
+        } catch {
+          // Skip unreadable or broken symlink entries
+        }
       } else if (child.isDirectory) {
-        const nested = await readDirectoryEntryRecursive(child, `${prefix}/${child.name}`);
-        collected.push(...nested);
+        try {
+          const nested = await readDirectoryEntryRecursive(child, `${prefix}/${child.name}`);
+          collected.push(...nested);
+        } catch {
+          // Skip unreadable subdirectory
+        }
       }
     }
   }
