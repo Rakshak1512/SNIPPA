@@ -238,6 +238,7 @@ def validate_drive_upload(
     filename: str,
     claimed_mime: Optional[str],
     payload_bytes: bytes,
+    verify_magic: bool = True,
 ) -> Tuple[str, str]:
     """
     Validate Drive file extension, MIME type, and basic magic bytes.
@@ -252,15 +253,17 @@ def validate_drive_upload(
 
     expected_mime, category = DRIVE_EXTENSION_CATEGORIES[ext]
     if ext in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
-        detected = detect_safe_image_mime(payload_bytes)
-        if detected is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded image failed magic-byte validation.",
-            )
-        return detected, "image"
+        if verify_magic:
+            detected = detect_safe_image_mime(payload_bytes)
+            if detected is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded image failed magic-byte validation.",
+                )
+            return detected, "image"
+        return expected_mime, "image"
 
-    if ext == ".pdf" and len(payload_bytes) >= 4 and payload_bytes[:4] != b"%PDF":
+    if verify_magic and ext == ".pdf" and len(payload_bytes) >= 4 and payload_bytes[:4] != b"%PDF":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded PDF failed header validation.",
@@ -411,5 +414,23 @@ def verify_upload_confirm_token(token: str, pad_id: str, secret: str) -> Optiona
     if not payload or payload.get("typ") != "up_confirm":
         return None
     if payload.get("pad_id") != pad_id:
+        return None
+    return payload
+
+
+def create_drive_confirm_token(payload_data: Dict[str, Any], secret: str, ttl_seconds: int = 600) -> str:
+    data = {
+        **payload_data,
+        "typ": "drive_up",
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    return _sign_payload(data, secret)
+
+
+def verify_drive_confirm_token(token: str, user_id: str, secret: str) -> Optional[Dict[str, Any]]:
+    payload = _verify_payload(token, secret)
+    if not payload or payload.get("typ") != "drive_up":
+        return None
+    if payload.get("user_id") != user_id:
         return None
     return payload

@@ -1,4 +1,11 @@
 import { API_BASE_URL, ApiError, resolveApiUrl } from './api.js';
+import {
+  isSupabaseDirectConfigured,
+  supabase,
+  SUPABASE_BUCKET,
+  syncSupabaseSession,
+  uploadToSupabaseBucket,
+} from './supabaseClient.js';
 
 const AUTH_STORAGE_KEY = 'snippa-auth-session';
 
@@ -113,7 +120,10 @@ export const authApi = {
       method: 'POST',
       body: { email, password },
     });
-    if (res.access_token) setStoredSession(res);
+    if (res.access_token) {
+      setStoredSession(res);
+      await syncSupabaseSession(res);
+    }
     return res;
   },
   login: async (email, password) => {
@@ -121,11 +131,17 @@ export const authApi = {
       method: 'POST',
       body: { email, password },
     });
-    if (res.access_token) setStoredSession(res);
+    if (res.access_token) {
+      setStoredSession(res);
+      await syncSupabaseSession(res);
+    }
     return res;
   },
   me: () => authRequest('/api/auth/me'),
-  logout: () => setStoredSession(null),
+  logout: () => {
+    setStoredSession(null);
+    syncSupabaseSession(null);
+  },
 };
 
 export const driveApi = {
@@ -197,41 +213,116 @@ export const driveApi = {
       throw new ApiError(`"${file.name}" exceeds the 50 MB per-file limit.`, 413);
     }
     const token = await ensureValidAccessToken();
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE_URL}/api/drive/files`);
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    const session = getStoredSession();
+    if (!session?.access_token) {
+      throw new ApiError('Authentication required before uploading to Supabase Storage.', 401);
+    }
+    onProgress?.(10);
 
-      xhr.upload.onprogress = (evt) => {
-        if (evt.lengthComputable && onProgress) {
-          onProgress(Math.round((evt.loaded / evt.total) * 100));
-        }
-      };
-
-      xhr.onload = () => {
-        let parsed = null;
-        try {
-          parsed = JSON.parse(xhr.responseText || '{}');
-        } catch {
-          parsed = null;
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(parsed);
-        } else {
-          const msg =
-            typeof parsed?.detail === 'string' ? parsed.detail : `Upload failed (${xhr.status})`;
-          reject(new ApiError(msg, xhr.status, parsed?.detail));
-        }
-      };
-      xhr.onerror = () => reject(new ApiError('Network error while uploading file.', 0));
-
-      const form = new FormData();
-      form.append('file', file, file.name);
-      if (folderId) form.append('folder_id', folderId);
-      if (relativePath) form.append('relative_path', relativePath);
-      form.append('on_duplicate', onDuplicate);
-      xhr.send(form);
+    const prep = await rawRequest('/api/drive/files/prepare', {
+      method: 'POST',
+      token,
+      body: {
+        file_name: file.name,
+        file_size: file.size,
+        mime_type: file.type || 'application/octet-stream',
+        folder_id: folderId,
+        relative_path: relativePath,
+        on_duplicate: onDuplicate,
+      },
     });
+    onProgress?.(25);
+
+    let sha256 = null;
+    if (globalThis.crypto?.subtle && typeof file.arrayBuffer === 'function') {
+      try {
+        const buf = await file.arrayBuffer();
+        const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+        sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+      } catch {
+        sha256 = null;
+      }
+    }
+
+    let uploadedViaSdk = false;
+    if (isSupabaseDirectConfigured && supabase) {
+      await syncSupabaseSession(session);
+      try {
+        await uploadToSupabaseBucket(prep.storage_path, file, prep.safe_mime);
+        uploadedViaSdk = true;
+        onProgress?.(85);
+      } catch (err) {
+        throw new ApiError(
+          err?.message || 'Supabase Storage upload failed.',
+          Number(err?.statusCode) || 400
+        );
+      }
+    } else if (prep.signed_upload_url) {
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', prep.signed_upload_url);
+        xhr.timeout = 90000;
+        xhr.setRequestHeader('Content-Type', prep.safe_mime || 'application/octet-stream');
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && onProgress) {
+            onProgress(25 + Math.round((evt.loaded / evt.total) * 60));
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new ApiError(`Supabase Storage upload failed (${xhr.status}).`, xhr.status));
+        };
+        xhr.ontimeout = () => reject(new ApiError('Supabase Storage upload timed out.', 0));
+        xhr.onerror = () => reject(new ApiError('Network error while uploading to Supabase Storage.', 0));
+        xhr.send(file);
+      });
+      onProgress?.(85);
+    } else {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `${API_BASE_URL}/api/drive/files`);
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && onProgress) {
+            onProgress(25 + Math.round((evt.loaded / evt.total) * 75));
+          }
+        };
+        xhr.onload = () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(xhr.responseText || '{}');
+          } catch {
+            parsed = null;
+          }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(parsed);
+          else {
+            const msg = typeof parsed?.detail === 'string' ? parsed.detail : `Upload failed (${xhr.status})`;
+            reject(new ApiError(msg, xhr.status, parsed?.detail));
+          }
+        };
+        xhr.onerror = () => reject(new ApiError('Network error while uploading file.', 0));
+        const form = new FormData();
+        form.append('file', file, file.name);
+        if (folderId) form.append('folder_id', folderId);
+        if (relativePath) form.append('relative_path', relativePath);
+        form.append('on_duplicate', onDuplicate);
+        xhr.send(form);
+      });
+    }
+
+    try {
+      const confirmed = await authRequest('/api/drive/files/confirm', {
+        method: 'POST',
+        body: { confirm_token: prep.confirm_token, ...(sha256 ? { sha256 } : {}) },
+      });
+      onProgress?.(100);
+      return confirmed;
+    } catch (err) {
+      if (uploadedViaSdk && supabase) {
+        await supabase.storage.from(SUPABASE_BUCKET).remove([prep.storage_path]).catch(() => {});
+      }
+      throw err;
+    }
   },
   getFileUrls: (fileId) => authRequest(`/api/drive/files/${encodeURIComponent(fileId)}/url`),
   moveFile: (fileId, targetFolderId) =>

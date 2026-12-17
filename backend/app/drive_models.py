@@ -158,3 +158,29 @@ class DriveOverviewResponse(BaseModel):
     max_file_bytes: int
     category_counts: Dict[str, int]
     recent_files: List[DriveFileItem]
+
+
+class DriveUploadPrepareRequest(BaseModel):
+    file_name: str = Field(..., min_length=1, max_length=255)
+    file_size: int = Field(..., ge=0)
+    mime_type: Optional[str] = Field(default="application/octet-stream", max_length=150)
+    folder_id: Optional[str] = None
+    relative_path: Optional[str] = Field(default=None, max_length=1000)
+    on_duplicate: str = Field(default="reject", pattern="^(reject|rename)$")
+
+
+class DriveUploadPrepareResponse(BaseModel):
+    file_id: str
+    bucket: str
+    storage_path: str
+    safe_name: str
+    safe_mime: str
+    category: str
+    folder_id: Optional[str] = None
+    signed_upload_url: Optional[str] = None
+    confirm_token: str
+
+
+class DriveUploadConfirmRequest(BaseModel):
+    confirm_token: str = Field(..., min_length=10)
+    sha256: Optional[str] = Field(default=None, max_length=64)

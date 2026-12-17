@@ -32,6 +32,9 @@ from app.drive_models import (
     DriveFileItem,
     DriveFileListResponse,
     DriveOverviewResponse,
+    DriveUploadConfirmRequest,
+    DriveUploadPrepareRequest,
+    DriveUploadPrepareResponse,
     FileMoveOrCopyRequest,
     FolderCreateRequest,
     FolderItem,
@@ -46,12 +49,14 @@ from app.drive_repository import SupabaseDriveRepository
 from app.rate_limit import enforce_rate_limit, get_client_ip, rate_limiter
 from app.security import (
     build_content_disposition,
+    create_drive_confirm_token,
     get_extension,
     hash_password,
     sanitize_filename,
     validate_drive_upload,
     validate_folder_name,
     validate_uuid,
+    verify_drive_confirm_token,
 )
 from app.services.compression import compute_sha256
 from app.services.storage import SupabaseStorageService
@@ -440,6 +445,184 @@ async def list_files(
         offset=offset,
         has_more=(offset + len(items)) < total,
     )
+
+
+@router.post("/files/prepare", response_model=DriveUploadPrepareResponse)
+async def prepare_drive_upload(
+    body: DriveUploadPrepareRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+    repo: SupabaseDriveRepository = Depends(get_drive_repo),
+    storage: SupabaseStorageService = Depends(get_storage_service),
+    settings: Settings = Depends(get_settings),
+) -> DriveUploadPrepareResponse:
+    enforce_rate_limit(request, bucket="drive_upload", limit=120, window_seconds=60)
+    if body.file_size > settings.max_drive_file_size_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="File exceeds the 50 MB per-file upload limit.",
+        )
+
+    raw_filename = body.file_name or "file"
+    rel_segments: List[str] = []
+    if body.relative_path:
+        normalized_rel = body.relative_path.replace("\\", "/").strip("/")
+        parts = [p for p in normalized_rel.split("/") if p]
+        if len(parts) > 1:
+            rel_segments = [validate_folder_name(seg) for seg in parts[:-1]]
+            raw_filename = parts[-1]
+        elif len(parts) == 1:
+            raw_filename = parts[0]
+
+    safe_name = sanitize_filename(raw_filename)
+    safe_mime, category = validate_drive_upload(
+        filename=safe_name,
+        claimed_mime=body.mime_type,
+        payload_bytes=b"",
+        verify_magic=False,
+    )
+    clean_folder_id = validate_uuid(body.folder_id, "folder ID") if body.folder_id else None
+
+    def _prepare() -> DriveUploadPrepareResponse:
+        target_folder_id = clean_folder_id
+        if target_folder_id and not repo.get_folder(user.id, target_folder_id):
+            raise HTTPException(status_code=404, detail="Target folder not found.")
+        if rel_segments:
+            target_folder_id = repo.ensure_folder_path(
+                user.id, rel_segments, base_parent_id=target_folder_id
+            )
+
+        existing = repo.find_file_in_folder(user.id, target_folder_id, safe_name)
+        final_name = safe_name
+        if existing:
+            if body.on_duplicate == "rename":
+                final_name = _unique_copy_name(repo, user.id, target_folder_id, safe_name)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A file named '{safe_name}' already exists in this folder.",
+                )
+
+        file_id = str(uuid.uuid4())
+        storage_dir = CATEGORY_TO_STORAGE_DIR.get(category, "other")
+        nested_prefix = "/".join(rel_segments) + "/" if rel_segments else ""
+        storage_path = f"{user.id}/{storage_dir}/{nested_prefix}{file_id}_{final_name}"
+        signed_upload_url = storage.create_signed_upload_url(storage_path)
+        confirm_token = create_drive_confirm_token(
+            {
+                "file_id": file_id,
+                "user_id": user.id,
+                "folder_id": target_folder_id,
+                "file_name": final_name,
+                "claimed_mime": safe_mime,
+                "category": category,
+                "file_size": body.file_size,
+                "storage_path": storage_path,
+            },
+            secret=settings.pad_token_secret,
+        )
+        return DriveUploadPrepareResponse(
+            file_id=file_id,
+            bucket=settings.supabase_storage_bucket,
+            storage_path=storage_path,
+            safe_name=final_name,
+            safe_mime=safe_mime,
+            category=category,
+            folder_id=target_folder_id,
+            signed_upload_url=signed_upload_url,
+            confirm_token=confirm_token,
+        )
+
+    return await run_in_threadpool(_prepare)
+
+
+@router.post("/files/confirm", response_model=DriveFileItem, status_code=status.HTTP_201_CREATED)
+async def confirm_drive_upload(
+    body: DriveUploadConfirmRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(get_current_user),
+    repo: SupabaseDriveRepository = Depends(get_drive_repo),
+    storage: SupabaseStorageService = Depends(get_storage_service),
+    settings: Settings = Depends(get_settings),
+) -> DriveFileItem:
+    enforce_rate_limit(request, bucket="drive_upload", limit=120, window_seconds=60)
+    payload = verify_drive_confirm_token(
+        body.confirm_token, user_id=user.id, secret=settings.pad_token_secret
+    )
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid or expired upload confirmation token.",
+        )
+
+    storage_path = str(payload["storage_path"])
+    file_name = str(payload["file_name"])
+    claimed_mime = str(payload["claimed_mime"])
+    expected_size = int(payload["file_size"])
+    client_sha = (body.sha256 or "").strip().lower()
+    valid_sha = len(client_sha) == 64 and all(c in "0123456789abcdef" for c in client_sha)
+
+    def _confirm() -> DriveFileItem:
+        try:
+            object_size, header_bytes = storage.inspect_uploaded_object(storage_path)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded object was not found in Supabase Storage bucket snippa-files.",
+            ) from exc
+
+        try:
+            if object_size > settings.max_drive_file_size_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="File exceeds the 50 MB per-file upload limit.",
+                )
+            if object_size != expected_size:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded file size mismatch in storage.",
+                )
+
+            if valid_sha and object_size > 1_048_576:
+                validation_bytes = header_bytes
+                sha256_hex = client_sha
+            else:
+                raw_bytes = storage.download_bytes(storage_path)
+                validation_bytes = raw_bytes
+                sha256_hex = compute_sha256(raw_bytes)
+
+            safe_mime, category = validate_drive_upload(
+                filename=file_name,
+                claimed_mime=claimed_mime,
+                payload_bytes=validation_bytes,
+            )
+
+            created = repo.create_file({
+                "id": str(payload["file_id"]),
+                "user_id": user.id,
+                "folder_id": payload.get("folder_id"),
+                "file_name": file_name,
+                "mime_type": safe_mime,
+                "category": category,
+                "file_size": object_size,
+                "storage_path": storage_path,
+                "sha256": sha256_hex,
+            })
+        except Exception:
+            storage.delete_paths([storage_path])
+            raise
+
+        repo.log_activity(
+            user.id,
+            action="upload",
+            resource_type="file",
+            resource_id=created["id"],
+            resource_name=created["file_name"],
+            details={"category": category, "file_size": object_size, "folder_id": payload.get("folder_id")},
+        )
+        return _to_drive_file_item(created, storage, settings, include_urls=True)
+
+    return await run_in_threadpool(_confirm)
 
 
 @router.post("/files", response_model=DriveFileItem, status_code=status.HTTP_201_CREATED)

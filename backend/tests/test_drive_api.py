@@ -465,3 +465,54 @@ def test_snippets_sharing_password_expiry_and_revocation(drive_env):
     acts = client.get("/api/drive/activity").json()
     actions = {a["action"] for a in acts}
     assert {"create_snippet", "share", "revoke_share"}.issubset(actions)
+
+
+def test_drive_prepare_and_confirm_jpg_and_pdf(drive_env):
+    client, repo, storage, user_a, _ = drive_env
+
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+    prep_jpg = client.post(
+        "/api/drive/files/prepare",
+        json={
+            "file_name": "photo.jpg",
+            "file_size": len(jpg_bytes),
+            "mime_type": "image/jpeg",
+            "on_duplicate": "reject",
+        },
+    )
+    assert prep_jpg.status_code == 200
+    jpg_info = prep_jpg.json()
+    assert jpg_info["bucket"] == "snippa-files"
+    assert jpg_info["storage_path"].startswith(f"{user_a['user'].id}/images/")
+    storage.upload_bytes(jpg_info["storage_path"], jpg_bytes, "image/jpeg")
+
+    confirm_jpg = client.post(
+        "/api/drive/files/confirm",
+        json={"confirm_token": jpg_info["confirm_token"]},
+    )
+    assert confirm_jpg.status_code == 201
+    assert confirm_jpg.json()["storage_path"] == jpg_info["storage_path"]
+    assert confirm_jpg.json()["category"] == "image"
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+    prep_pdf = client.post(
+        "/api/drive/files/prepare",
+        json={
+            "file_name": "report.pdf",
+            "file_size": len(pdf_bytes),
+            "mime_type": "application/pdf",
+            "on_duplicate": "reject",
+        },
+    )
+    assert prep_pdf.status_code == 200
+    pdf_info = prep_pdf.json()
+    assert pdf_info["storage_path"].startswith(f"{user_a['user'].id}/documents/")
+    storage.upload_bytes(pdf_info["storage_path"], pdf_bytes, "application/pdf")
+
+    confirm_pdf = client.post(
+        "/api/drive/files/confirm",
+        json={"confirm_token": pdf_info["confirm_token"]},
+    )
+    assert confirm_pdf.status_code == 201
+    assert confirm_pdf.json()["storage_path"] == pdf_info["storage_path"]
+    assert confirm_pdf.json()["category"] == "document"
