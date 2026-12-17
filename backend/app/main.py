@@ -1,13 +1,20 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from postgrest.exceptions import APIError as PostgrestAPIError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
+from app.dependencies import get_pad_repo, get_storage_service
 from app.rate_limit import get_client_ip, rate_limiter
 from app.routers import auth, drive, files, health, internal, pads, shares
+from app.services.cleanup import run_cleanup_cycle
 
 MAX_JSON_BODY_BYTES = 2 * 1024 * 1024      # 2 MB cap for non-file API requests
 MAX_UPLOAD_BODY_BYTES = 55 * 1024 * 1024   # 55 MB cap for multipart uploads
@@ -88,9 +95,40 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        cleanup_task = None
+        is_serverless = os.environ.get("VERCEL") == "1"
+        is_test_env = settings.environment.lower() == "test"
+
+        async def _background_cleanup_loop() -> None:
+            await asyncio.sleep(10)
+            while True:
+                try:
+                    repo = get_pad_repo(settings)
+                    storage = get_storage_service(settings)
+                    await run_in_threadpool(run_cleanup_cycle, repo, storage)
+                except Exception:
+                    pass
+                await asyncio.sleep(600)
+
+        if not is_serverless and not is_test_env:
+            cleanup_task = asyncio.create_task(_background_cleanup_loop())
+        try:
+            yield
+        finally:
+            if cleanup_task is not None:
+                cleanup_task.cancel()
+                try:
+                    await cleanup_task
+                except asyncio.CancelledError:
+                    pass
+
     app = FastAPI(
         title="SNIPPA API",
         version="1.0.0",
+        lifespan=lifespan,
         docs_url=None if settings.is_production else "/docs",
         redoc_url=None,
         openapi_url=None if settings.is_production else "/openapi.json",

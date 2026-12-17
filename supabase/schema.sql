@@ -158,33 +158,47 @@ DECLARE
     cleanup_url text;
     cleanup_secret text;
 BEGIN
-    SELECT decrypted_secret INTO cleanup_url
-    FROM vault.decrypted_secrets
-    WHERE name = 'snippa_cleanup_url'
-    LIMIT 1;
+    BEGIN
+        SELECT decrypted_secret INTO cleanup_url
+        FROM vault.decrypted_secrets
+        WHERE name = 'snippa_cleanup_url'
+        LIMIT 1;
 
-    SELECT decrypted_secret INTO cleanup_secret
-    FROM vault.decrypted_secrets
-    WHERE name = 'snippa_cleanup_secret'
-    LIMIT 1;
+        SELECT decrypted_secret INTO cleanup_secret
+        FROM vault.decrypted_secrets
+        WHERE name = 'snippa_cleanup_secret'
+        LIMIT 1;
+    EXCEPTION
+        WHEN undefined_table THEN
+            cleanup_url := NULL;
+            cleanup_secret := NULL;
+    END;
 
-    IF cleanup_url IS NULL OR cleanup_secret IS NULL THEN
-        RAISE NOTICE 'Snippa cleanup vault secrets not configured; skipping HTTP trigger.';
+    IF cleanup_url IS NOT NULL AND cleanup_secret IS NOT NULL THEN
+        PERFORM net.http_post(
+            url := cleanup_url,
+            headers := jsonb_build_object(
+                'Content-Type', 'application/json',
+                'X-Cleanup-Secret', cleanup_secret
+            ),
+            body := '{"source":"pg_cron"}'::jsonb,
+            timeout_milliseconds := 60000
+        );
         RETURN;
     END IF;
 
-    PERFORM net.http_post(
-        url := cleanup_url,
-        headers := jsonb_build_object(
-            'Content-Type', 'application/json',
-            'X-Cleanup-Secret', cleanup_secret
-        ),
-        body := '{"source":"pg_cron"}'::jsonb,
-        timeout_milliseconds := 60000
-    );
-EXCEPTION
-    WHEN undefined_table THEN
-        RAISE NOTICE 'Supabase Vault not enabled; configure vault secrets or call /api/internal/cleanup directly.';
+    INSERT INTO public.pending_storage_deletions (storage_path, retry_count, last_error, next_retry_at)
+    SELECT pf.storage_path, 0, 'Queued by pg_cron DB fallback', now()
+    FROM public.pad_files pf
+    LEFT JOIN public.pads p ON p.id = pf.pad_id
+    WHERE pf.expires_at <= now() OR p.expires_at <= now()
+    ON CONFLICT (storage_path) DO NOTHING;
+
+    DELETE FROM public.pad_files
+    WHERE expires_at <= now();
+
+    DELETE FROM public.pads
+    WHERE expires_at <= now();
 END;
 $$;
 
