@@ -13,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -485,23 +486,40 @@ async def download_file_signed(
 
     pad_id = str(payload["pad_id"])
 
-    def _load_file():
-        pad = repo.get_active_pad_by_id(pad_id)
-        if not pad:
-            return None, None
+    def _resolve_download():
         record = repo.get_active_file(file_id, pad_id=pad_id)
         if not record:
-            return pad, None
+            pad = repo.get_active_pad_by_id(pad_id)
+            return ("expired" if not pad else "missing"), None, None
+        expires_dt = parse_iso(record["expires_at"])
+        ext = get_extension(record["original_filename"])
+        # Direct signed CDN redirect for safe uncompressed files (avoids serverless proxy overhead & 4.5 MB limit)
+        if not record["is_compressed"] and ext not in ACTIVE_DANGEROUS_EXTENSIONS:
+            ttl = max(1, min(settings.signed_url_ttl_seconds, int(expires_dt.timestamp() - utc_now().timestamp())))
+            signed_dl = storage.create_signed_url(
+                record["storage_path"],
+                expires_in=ttl,
+                download_filename=record["original_filename"],
+            )
+            if signed_dl.startswith(("http://", "https://")) and not signed_dl.startswith("https://storage.example.test/"):
+                return "redirect", signed_dl, None
         blob = storage.download_bytes(record["storage_path"])
-        return pad, (record, blob)
+        return "bytes", record, blob
 
-    pad, loaded = await run_in_threadpool(_load_file)
-    if not pad:
+    mode, data_or_url, blob = await run_in_threadpool(_resolve_download)
+    if mode == "expired":
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="This pad has expired.")
-    if not loaded:
+    if mode == "missing":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found or expired.")
+    if mode == "redirect":
+        return RedirectResponse(
+            url=str(data_or_url),
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            headers={"Cache-Control": "no-store"},
+        )
 
-    record, blob = loaded
+    record = data_or_url
+    assert record is not None and blob is not None
     if record["is_compressed"]:
         output_bytes = await run_in_threadpool(safe_gunzip, blob, settings.max_file_size_bytes)
     else:

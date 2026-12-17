@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, getClientId, getWebSocketUrl, setPadToken } from '../utils/api.js';
 
-const TYPING_DEBOUNCE_MS = 180;
-const TYPING_MAX_WAIT_MS = 350;
+const TYPING_DEBOUNCE_MS = 140;
+const TYPING_MAX_WAIT_MS = 280;
 
 export function usePadSync(slug, online, onRemoteFilesChanged) {
   const [pad, setPad] = useState(null);
@@ -196,8 +196,10 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
     let pingTimer = null;
     let pollTimer = null;
     let socketOpen = false;
+    let everOpened = false;
     let wsFailures = 0;
     let lastObservedUsedBytes = pad?.used_bytes ?? 0;
+    let lastObservedFileCount = pad?.file_count ?? 0;
 
     const connect = () => {
       if (closed) return;
@@ -211,6 +213,7 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
 
       ws.onopen = () => {
         socketOpen = true;
+        everOpened = true;
         wsFailures = 0;
         setWsConnected(true);
         pingTimer = setInterval(() => {
@@ -243,7 +246,8 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
         setWsConnected(false);
         if (pingTimer) clearInterval(pingTimer);
         wsFailures += 1;
-        if (!closed) {
+        // Stop endless WebSocket retries on serverless backends where WS isn't supported
+        if (!closed && (everOpened || wsFailures < 2)) {
           const delay = wsFailures <= 2 ? 1500 : wsFailures <= 5 ? 6000 : 20000;
           reconnectTimer = setTimeout(connect, delay);
         }
@@ -261,8 +265,12 @@ export function usePadSync(slug, online, onRemoteFilesChanged) {
           return;
         }
         applyRemoteUpdate(latest.content ?? '', latest.version ?? 1, latest.updated_at);
-        if (latest.used_bytes !== lastObservedUsedBytes) {
+        if (
+          latest.used_bytes !== lastObservedUsedBytes ||
+          latest.file_count !== lastObservedFileCount
+        ) {
           lastObservedUsedBytes = latest.used_bytes;
+          lastObservedFileCount = latest.file_count;
           onRemoteFilesRef.current?.();
         }
       } catch (err) {

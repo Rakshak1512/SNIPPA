@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from supabase import ClientOptions, create_client
 
 from app.config import Settings, get_settings
-from app.database import SupabasePadRepository, get_supabase_client
+from app.database import SupabasePadRepository, get_supabase_client, parse_iso, utc_now
 from app.dev_store import get_local_dev_store
 from app.drive_repository import SupabaseDriveRepository
 from app.security import validate_pad_slug, verify_pad_token
@@ -125,17 +125,16 @@ def require_unlocked_active_pad(
     settings: Settings,
 ) -> Dict[str, Any]:
     clean_slug = validate_pad_slug(slug)
-    pad = repo.get_active_pad_by_slug(clean_slug)
+    pad = repo.get_pad_meta_by_slug(clean_slug)
     if not pad:
-        raw = repo.get_pad_raw_by_slug(clean_slug)
-        if raw:
-            raise HTTPException(
-                status_code=status.HTTP_410_GONE,
-                detail="This pad has expired after 24 hours.",
-            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Pad not found.",
+        )
+    if parse_iso(pad["expires_at"]) <= utc_now():
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This pad has expired after 24 hours.",
         )
 
     if pad.get("password_hash"):

@@ -21,6 +21,7 @@ export function FileItem({ item, nowMs, onPreview, onDelete, deleting }) {
             alt={item.original_filename}
             className="file-thumb-img"
             loading="lazy"
+            decoding="async"
           />
         </button>
       ) : (

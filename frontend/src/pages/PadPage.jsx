@@ -134,10 +134,17 @@ export default function PadPage({ online }) {
     resolveMergeBoth,
   } = usePadSync(slugValid ? slug : '', online, handleRemoteFilesChanged);
 
-  // Fetch files whenever pad becomes unlocked
+  // Fetch files whenever pad becomes unlocked (skip network call when pad reports 0 files)
   useEffect(() => {
     if (pad?.unlocked && slugValid) {
-      fetchFiles({ reset: true });
+      if (pad.file_count === 0) {
+        setFiles([]);
+        setFilesTotal(0);
+        setFilesHasMore(false);
+        setUsedBytes(0);
+      } else {
+        fetchFiles({ reset: true });
+      }
     } else {
       setFiles([]);
       setFilesTotal(0);
@@ -181,7 +188,7 @@ export default function PadPage({ online }) {
         })),
       ];
 
-      for (const job of jobs) {
+      const processJob = async (job) => {
         const taskId = `${Date.now()}-${Math.random()}`;
         setUploads((prev) => [
           ...prev,
@@ -246,7 +253,18 @@ export default function PadPage({ online }) {
             setUploads((prev) => prev.filter((u) => u.id !== taskId));
           }, 1800);
         }
-      }
+      };
+
+      const concurrency = Math.min(2, jobs.length);
+      let cursor = 0;
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (cursor < jobs.length) {
+            const idx = cursor++;
+            await processJob(jobs[idx]);
+          }
+        })
+      );
     },
     [pad, online, usedBytes, slug, pushToast, fetchFiles]
   );

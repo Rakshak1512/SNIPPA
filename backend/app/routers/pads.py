@@ -69,8 +69,9 @@ async def get_or_create_pad(
         )
 
     used_bytes = 0
+    file_count = 0
     if unlocked and not is_new:
-        used_bytes = await run_in_threadpool(repo.get_pad_used_bytes, pad["id"])
+        used_bytes, file_count = await run_in_threadpool(repo.get_pad_usage_summary, pad["id"])
 
     response.headers["Cache-Control"] = "no-store"
     return PadStateResponse(
@@ -83,6 +84,7 @@ async def get_or_create_pad(
         updated_at=parse_iso(pad["updated_at"]),
         expires_at=parse_iso(pad["expires_at"]),
         used_bytes=used_bytes,
+        file_count=file_count,
         max_pad_bytes=settings.max_pad_size_bytes,
         max_file_bytes=settings.max_file_size_bytes,
     )

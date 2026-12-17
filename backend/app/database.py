@@ -83,6 +83,16 @@ class SupabasePadRepository:
         )
         return res.data[0] if res.data else None
 
+    def get_pad_meta_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        res = (
+            self.client.table("pads")
+            .select("id,slug,password_hash,pw_version,created_at,updated_at,expires_at")
+            .eq("slug", slug)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
     def get_active_pad_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
         now_iso = utc_now_iso()
         res = (
@@ -206,7 +216,7 @@ class SupabasePadRepository:
         )
         return res.data[0] if res.data else None
 
-    def get_pad_used_bytes(self, pad_id: str) -> int:
+    def get_pad_usage_summary(self, pad_id: str) -> Tuple[int, int]:
         now_iso = utc_now_iso()
         res = (
             self.client.table("pad_files")
@@ -215,7 +225,12 @@ class SupabasePadRepository:
             .gt("expires_at", now_iso)
             .execute()
         )
-        return sum(int(row["stored_size"]) for row in (res.data or []))
+        rows = res.data or []
+        return sum(int(row["stored_size"]) for row in rows), len(rows)
+
+    def get_pad_used_bytes(self, pad_id: str) -> int:
+        used, _ = self.get_pad_usage_summary(pad_id)
+        return used
 
     def list_pad_files(
         self,

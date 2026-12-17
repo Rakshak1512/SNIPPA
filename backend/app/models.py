@@ -14,6 +14,7 @@ class PadStateResponse(BaseModel):
     updated_at: datetime
     expires_at: datetime
     used_bytes: int = 0
+    file_count: int = 0
     max_pad_bytes: int
     max_file_bytes: int
     access_token: Optional[str] = None

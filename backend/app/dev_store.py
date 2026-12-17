@@ -93,12 +93,20 @@ class LocalDevPadRepository:
         return dict(pad)
 
     def get_pad_used_bytes(self, pad_id: str) -> int:
+        used, _ = self.get_pad_usage_summary(pad_id)
+        return used
+
+    def get_pad_usage_summary(self, pad_id: str) -> Tuple[int, int]:
         now = utc_now()
-        return sum(
+        sizes = [
             int(f["stored_size"])
             for f in self.files.values()
             if f["pad_id"] == pad_id and parse_iso(f["expires_at"]) > now
-        )
+        ]
+        return sum(sizes), len(sizes)
+
+    def get_pad_meta_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        return self.get_pad_raw_by_slug(slug)
 
     def list_pad_files(
         self,
