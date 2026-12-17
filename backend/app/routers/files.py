@@ -1,5 +1,5 @@
 import uuid
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import (
     APIRouter,
@@ -95,6 +95,54 @@ def _to_file_item(
     )
 
 
+def _to_file_items(
+    rows: List[dict],
+    storage: SupabaseStorageService,
+    settings: Settings,
+) -> List[PadFileItem]:
+    now_ts = utc_now().timestamp()
+    image_rows = [r for r in rows if r.get("is_image") and not r.get("is_compressed")]
+    signed_map: dict = {}
+    if image_rows:
+        ttls = [max(1, min(settings.signed_url_ttl_seconds, int(parse_iso(r["expires_at"]).timestamp() - now_ts))) for r in image_rows]
+        batch_ttl = min(ttls)
+        signed_map = storage.create_signed_urls([r["storage_path"] for r in image_rows], expires_in=batch_ttl)
+
+    items: List[PadFileItem] = []
+    for row in rows:
+        expires_dt = parse_iso(row["expires_at"])
+        dl_token, _ = create_download_token(
+            file_id=row["id"],
+            pad_id=row["pad_id"],
+            disposition="attachment",
+            ttl_seconds=settings.signed_url_ttl_seconds,
+            expires_at_ts=expires_dt.timestamp(),
+            secret=settings.pad_token_secret,
+        )
+        preview_url = (
+            signed_map.get(row["storage_path"])
+            if row.get("is_image") and not row.get("is_compressed")
+            else None
+        )
+        items.append(
+            PadFileItem(
+                id=row["id"],
+                original_filename=row["original_filename"],
+                mime_type=row["mime_type"],
+                is_image=bool(row["is_image"]),
+                is_compressed=bool(row["is_compressed"]),
+                original_size=int(row["original_size"]),
+                stored_size=int(row["stored_size"]),
+                sha256=row["sha256"],
+                created_at=parse_iso(row["created_at"]),
+                expires_at=expires_dt,
+                preview_url=preview_url,
+                download_url=f"/api/files/{row['id']}/download?token={dl_token}",
+            )
+        )
+    return items
+
+
 @router.get("/api/pads/{slug}/files", response_model=PadFileListResponse)
 async def list_pad_files(
     slug: str,
@@ -113,8 +161,12 @@ async def list_pad_files(
 
     def _fetch():
         rows, total = repo.list_pad_files(pad["id"], limit=limit, offset=offset)
-        used = repo.get_pad_used_bytes(pad["id"])
-        items = [_to_file_item(row, storage, settings) for row in rows]
+        # Skip extra DB round-trip when the returned page already holds every file in the pad
+        if offset == 0 and len(rows) >= total:
+            used = sum(int(r["stored_size"]) for r in rows)
+        else:
+            used = repo.get_pad_used_bytes(pad["id"])
+        items = _to_file_items(rows, storage, settings)
         return items, total, used
 
     items, total, used_bytes = await run_in_threadpool(_fetch)

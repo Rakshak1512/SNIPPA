@@ -79,6 +79,31 @@ class SupabaseStorageService:
                 return signed
         raise RuntimeError("Failed to generate signed storage URL.")
 
+    def create_signed_urls(self, paths: List[str], expires_in: int) -> Dict[str, str]:
+        """Batch-sign storage paths in a single Storage API request."""
+        unique_paths = list(dict.fromkeys(p for p in paths if p))
+        if not unique_paths:
+            return {}
+        try:
+            res = self.client.storage.from_(self.bucket).create_signed_urls(unique_paths, expires_in)
+            out: Dict[str, str] = {}
+            if isinstance(res, list):
+                for entry in res:
+                    if not isinstance(entry, dict):
+                        continue
+                    path = entry.get("path")
+                    signed = entry.get("signedURL") or entry.get("signedUrl")
+                    if path and signed:
+                        out[path] = signed
+            if len(out) == len(unique_paths):
+                return out
+        except Exception:
+            out = {}
+        for path in unique_paths:
+            if path not in out:
+                out[path] = self.create_signed_url(path, expires_in=expires_in)
+        return out
+
     def delete_paths(
         self,
         paths: List[str],

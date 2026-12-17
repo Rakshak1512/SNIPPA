@@ -16,7 +16,6 @@ import {
 import { api, ApiError, setPadToken } from '../utils/api.js';
 import { prepareFileForUpload, prepareFolderForUpload } from '../utils/compression.js';
 import { formatBytes, isValidPadSlug, MAX_PAD_BYTES } from '../utils/format.js';
-import { useNowTick } from '../hooks/useCountdown.js';
 import { usePadSync } from '../hooks/usePadSync.js';
 import { CountdownBadge } from '../components/CountdownBadge.jsx';
 import { ConflictBanner } from '../components/ConflictBanner.jsx';
@@ -35,7 +34,6 @@ export default function PadPage({ online }) {
   const slug = rawSlug.trim();
   const slugValid = isValidPadSlug(slug);
 
-  const nowMs = useNowTick(1000);
   const [toasts, setToasts] = useState([]);
   const [copiedText, setCopiedText] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -426,7 +424,7 @@ export default function PadPage({ online }) {
             Enter the password to view notes and files.
           </p>
           <div style={{ marginBottom: '1.1rem' }}>
-            <CountdownBadge expiresAt={pad.expires_at} nowMs={nowMs} />
+            <CountdownBadge expiresAt={pad.expires_at} />
           </div>
 
           <form onSubmit={handleUnlock} style={{ textAlign: 'left' }}>
@@ -495,7 +493,7 @@ export default function PadPage({ online }) {
             {wsConnected && saveStatus === 'saved' && <span className="pulse-dot" aria-hidden="true" />}
             <span>{syncBadgeLabel}</span>
           </span>
-          <CountdownBadge expiresAt={pad.expires_at} nowMs={nowMs} />
+          <CountdownBadge expiresAt={pad.expires_at} />
         </div>
 
         <div className="pad-toolbar-actions">
@@ -624,7 +622,6 @@ export default function PadPage({ online }) {
             loading={filesLoading}
             loadingMore={loadingMore}
             deletingId={deletingId}
-            nowMs={nowMs}
             onLoadMore={() => fetchFiles({ reset: false })}
             onPreview={setPreviewFile}
             onDelete={handleDeleteFile}

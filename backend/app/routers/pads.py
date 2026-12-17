@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings
-from app.database import SupabasePadRepository, parse_iso
+from app.database import SupabasePadRepository, parse_iso, utc_now
 from app.dependencies import (
     extract_pad_token,
     get_pad_repo,
@@ -48,15 +48,14 @@ async def get_or_create_pad(
     clean_slug = validate_pad_slug(slug)
 
     def _load_or_create():
-        active = repo.get_active_pad_by_slug(clean_slug)
-        if active:
-            return active
-        stale = repo.get_pad_raw_by_slug(clean_slug)
-        if stale:
-            purge_pad_and_files(repo, storage, stale["id"])
-        return repo.create_pad(clean_slug)
+        existing = repo.get_pad_raw_by_slug(clean_slug)
+        if existing:
+            if parse_iso(existing["expires_at"]) > utc_now():
+                return existing, False
+            purge_pad_and_files(repo, storage, existing["id"])
+        return repo.create_pad(clean_slug), True
 
-    pad = await run_in_threadpool(_load_or_create)
+    pad, is_new = await run_in_threadpool(_load_or_create)
     protected = bool(pad.get("password_hash"))
     unlocked = True
 
@@ -70,7 +69,7 @@ async def get_or_create_pad(
         )
 
     used_bytes = 0
-    if unlocked:
+    if unlocked and not is_new:
         used_bytes = await run_in_threadpool(repo.get_pad_used_bytes, pad["id"])
 
     response.headers["Cache-Control"] = "no-store"

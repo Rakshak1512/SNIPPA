@@ -230,6 +230,9 @@ class LocalDevStorageService:
                 return f"/api/files/{file_id}/download?token={token}"
         return ""
 
+    def create_signed_urls(self, paths: List[str], expires_in: int) -> Dict[str, str]:
+        return {p: self.create_signed_url(p, expires_in=expires_in) for p in dict.fromkeys(paths) if p}
+
     def delete_paths(
         self,
         paths: List[str],

@@ -1,9 +1,12 @@
 import { Clock } from 'lucide-react';
+import { useNowTick } from '../hooks/useCountdown.js';
 import { formatCountdown } from '../utils/format.js';
 
 export function CountdownBadge({ expiresAt, nowMs, prefix = 'Expires in', compact = false }) {
-  const label = formatCountdown(expiresAt, nowMs);
-  const diffMs = expiresAt ? new Date(expiresAt).getTime() - nowMs : Infinity;
+  const liveNow = useNowTick(nowMs === undefined ? 1000 : 0);
+  const currentMs = nowMs ?? liveNow;
+  const label = formatCountdown(expiresAt, currentMs);
+  const diffMs = expiresAt ? new Date(expiresAt).getTime() - currentMs : Infinity;
   const isUrgent = diffMs > 0 && diffMs < 60 * 60 * 1000;
   const isExpired = label === 'Expired';
 
