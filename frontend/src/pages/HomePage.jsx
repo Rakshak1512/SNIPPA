@@ -58,7 +58,6 @@ export default function HomePage() {
                   autoCorrect="off"
                   spellCheck={false}
                   maxLength={64}
-                  autoFocus
                 />
               </div>
               <button type="submit" className="btn btn-primary slug-submit-btn">
