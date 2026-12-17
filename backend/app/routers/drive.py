@@ -43,7 +43,7 @@ from app.drive_models import (
     TextSnippetUpdateRequest,
 )
 from app.drive_repository import SupabaseDriveRepository
-from app.rate_limit import enforce_rate_limit
+from app.rate_limit import enforce_rate_limit, get_client_ip, rate_limiter
 from app.security import (
     build_content_disposition,
     get_extension,
@@ -51,6 +51,7 @@ from app.security import (
     sanitize_filename,
     validate_drive_upload,
     validate_folder_name,
+    validate_uuid,
 )
 from app.services.compression import compute_sha256
 from app.services.storage import SupabaseStorageService
@@ -235,29 +236,32 @@ async def create_folder(
 async def rename_folder(
     folder_id: str,
     body: FolderRenameRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> FolderItem:
+    enforce_rate_limit(request, bucket="drive_folder_write", limit=60, window_seconds=60)
+    clean_folder_id = validate_uuid(folder_id, "folder ID")
     clean_name = validate_folder_name(body.name)
 
     def _rename():
-        existing = repo.get_folder(user.id, folder_id)
+        existing = repo.get_folder(user.id, clean_folder_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Folder not found.")
         conflict = repo.find_folder_by_name(user.id, existing.get("parent_id"), clean_name)
-        if conflict and conflict["id"] != folder_id:
+        if conflict and conflict["id"] != clean_folder_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Another folder named '{clean_name}' already exists here.",
             )
-        updated = repo.rename_folder(user.id, folder_id, clean_name)
+        updated = repo.rename_folder(user.id, clean_folder_id, clean_name)
         if not updated:
             raise HTTPException(status_code=404, detail="Folder not found.")
         repo.log_activity(
             user.id,
             action="rename",
             resource_type="folder",
-            resource_id=folder_id,
+            resource_id=clean_folder_id,
             resource_name=clean_name,
             details={"old_name": existing["name"]},
         )
@@ -269,31 +273,38 @@ async def rename_folder(
 @router.delete("/folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_folder(
     folder_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
 ) -> Response:
+    enforce_rate_limit(request, bucket="drive_folder_write", limit=60, window_seconds=60)
+    clean_folder_id = validate_uuid(folder_id, "folder ID")
+
     def _delete():
-        folder = repo.get_folder(user.id, folder_id)
+        folder = repo.get_folder(user.id, clean_folder_id)
         if not folder:
             raise HTTPException(status_code=404, detail="Folder not found.")
-        folder_ids = repo.get_descendant_folder_ids(user.id, folder_id)
+        folder_ids = repo.get_descendant_folder_ids(user.id, clean_folder_id)
         files = repo.list_files_in_folders(user.id, folder_ids)
         paths = [f["storage_path"] for f in files]
         if paths:
             storage.delete_paths(paths)
-        repo.delete_folder(user.id, folder_id)
+        repo.delete_folder(user.id, clean_folder_id)
         repo.log_activity(
             user.id,
             action="delete_folder",
             resource_type="folder",
-            resource_id=folder_id,
+            resource_id=clean_folder_id,
             resource_name=folder["name"],
             details={"deleted_files": len(files)},
         )
 
     await run_in_threadpool(_delete)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+MAX_ZIP_TOTAL_BYTES = 100 * 1024 * 1024  # 100 MB safety cap for in-memory ZIP builds
 
 
 def build_folder_zip_bytes(
@@ -317,6 +328,13 @@ def build_folder_zip_bytes(
         return "/".join(reversed(parts))
 
     files = repo.list_files_in_folders(user_id, descendant_ids)
+    total_size = sum(int(f.get("file_size", 0)) for f in files)
+    if total_size > MAX_ZIP_TOTAL_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Folder total size exceeds the 100 MB ZIP export limit. Download large files individually.",
+        )
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for f in files:
@@ -330,23 +348,28 @@ def build_folder_zip_bytes(
 @router.get("/folders/{folder_id}/download-zip")
 async def download_folder_zip(
     folder_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
 ) -> Response:
+    enforce_rate_limit(request, bucket="drive_zip", limit=15, window_seconds=60)
+    clean_folder_id = validate_uuid(folder_id, "folder ID")
+
     def _build():
-        folder = repo.get_folder(user.id, folder_id)
-        if not folder:
-            raise HTTPException(status_code=404, detail="Folder not found.")
-        zip_bytes = build_folder_zip_bytes(repo, storage, user.id, folder)
-        repo.log_activity(
-            user.id,
-            action="download",
-            resource_type="folder",
-            resource_id=folder_id,
-            resource_name=f"{folder['name']}.zip",
-        )
-        return folder["name"], zip_bytes
+        with rate_limiter.limit_concurrency("drive_zip", get_client_ip(request), max_concurrent=2):
+            folder = repo.get_folder(user.id, clean_folder_id)
+            if not folder:
+                raise HTTPException(status_code=404, detail="Folder not found.")
+            zip_bytes = build_folder_zip_bytes(repo, storage, user.id, folder)
+            repo.log_activity(
+                user.id,
+                action="download",
+                resource_type="folder",
+                resource_id=clean_folder_id,
+                resource_name=f"{folder['name']}.zip",
+            )
+            return folder["name"], zip_bytes
 
     folder_name, zip_bytes = await run_in_threadpool(_build)
     safe_zip = sanitize_filename(f"{folder_name}.zip")
@@ -491,13 +514,17 @@ async def upload_file(
 @router.get("/files/{file_id}/url")
 async def get_file_signed_urls(
     file_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
     settings: Settings = Depends(get_settings),
 ) -> dict:
+    enforce_rate_limit(request, bucket="drive_file_url", limit=120, window_seconds=60)
+    clean_file_id = validate_uuid(file_id, "file ID")
+
     def _sign():
-        record = repo.get_file(user.id, file_id)
+        record = repo.get_file(user.id, clean_file_id)
         if not record:
             raise HTTPException(status_code=404, detail="File not found.")
         item = _to_drive_file_item(record, storage, settings, include_urls=True)
@@ -510,36 +537,41 @@ async def get_file_signed_urls(
 async def move_file(
     file_id: str,
     body: FileMoveOrCopyRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
     settings: Settings = Depends(get_settings),
 ) -> DriveFileItem:
+    enforce_rate_limit(request, bucket="drive_file_write", limit=60, window_seconds=60)
+    clean_file_id = validate_uuid(file_id, "file ID")
+    target_id = validate_uuid(body.target_folder_id, "target folder ID") if body.target_folder_id else None
+
     def _move():
-        record = repo.get_file(user.id, file_id)
+        record = repo.get_file(user.id, clean_file_id)
         if not record:
             raise HTTPException(status_code=404, detail="File not found.")
-        if body.target_folder_id:
-            if not repo.get_folder(user.id, body.target_folder_id):
+        if target_id:
+            if not repo.get_folder(user.id, target_id):
                 raise HTTPException(status_code=404, detail="Destination folder not found.")
-        if record.get("folder_id") == body.target_folder_id:
+        if record.get("folder_id") == target_id:
             return _to_drive_file_item(record, storage, settings)
-        conflict = repo.find_file_in_folder(user.id, body.target_folder_id, record["file_name"])
+        conflict = repo.find_file_in_folder(user.id, target_id, record["file_name"])
         if conflict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"A file named '{record['file_name']}' already exists in the destination folder.",
             )
-        updated = repo.update_file_folder(user.id, file_id, body.target_folder_id)
+        updated = repo.update_file_folder(user.id, clean_file_id, target_id)
         if not updated:
             raise HTTPException(status_code=404, detail="File not found.")
         repo.log_activity(
             user.id,
             action="move",
             resource_type="file",
-            resource_id=file_id,
+            resource_id=clean_file_id,
             resource_name=updated["file_name"],
-            details={"target_folder_id": body.target_folder_id},
+            details={"target_folder_id": target_id},
         )
         return _to_drive_file_item(updated, storage, settings)
 
@@ -550,20 +582,25 @@ async def move_file(
 async def copy_file(
     file_id: str,
     body: FileMoveOrCopyRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
     settings: Settings = Depends(get_settings),
 ) -> DriveFileItem:
+    enforce_rate_limit(request, bucket="drive_file_write", limit=40, window_seconds=60)
+    clean_file_id = validate_uuid(file_id, "file ID")
+    target_id = validate_uuid(body.target_folder_id, "target folder ID") if body.target_folder_id else None
+
     def _copy():
-        record = repo.get_file(user.id, file_id)
+        record = repo.get_file(user.id, clean_file_id)
         if not record:
             raise HTTPException(status_code=404, detail="File not found.")
-        if body.target_folder_id:
-            if not repo.get_folder(user.id, body.target_folder_id):
+        if target_id:
+            if not repo.get_folder(user.id, target_id):
                 raise HTTPException(status_code=404, detail="Destination folder not found.")
 
-        copy_name = _unique_copy_name(repo, user.id, body.target_folder_id, record["file_name"])
+        copy_name = _unique_copy_name(repo, user.id, target_id, record["file_name"])
         new_id = str(uuid.uuid4())
         new_path = f"users/{user.id}/{new_id}_{copy_name}"
         storage.copy_object(record["storage_path"], new_path)
@@ -571,7 +608,7 @@ async def copy_file(
             created = repo.create_file({
                 "id": new_id,
                 "user_id": user.id,
-                "folder_id": body.target_folder_id,
+                "folder_id": target_id,
                 "file_name": copy_name,
                 "mime_type": record["mime_type"],
                 "category": record["category"],
@@ -589,7 +626,7 @@ async def copy_file(
             resource_type="file",
             resource_id=created["id"],
             resource_name=created["file_name"],
-            details={"source_file_id": file_id, "target_folder_id": body.target_folder_id},
+            details={"source_file_id": clean_file_id, "target_folder_id": target_id},
         )
         return _to_drive_file_item(created, storage, settings)
 
@@ -599,21 +636,25 @@ async def copy_file(
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_file(
     file_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
     storage: SupabaseStorageService = Depends(get_storage_service),
 ) -> Response:
+    enforce_rate_limit(request, bucket="drive_file_write", limit=60, window_seconds=60)
+    clean_file_id = validate_uuid(file_id, "file ID")
+
     def _delete():
-        record = repo.get_file(user.id, file_id)
+        record = repo.get_file(user.id, clean_file_id)
         if not record:
             raise HTTPException(status_code=404, detail="File not found.")
         storage.delete_paths([record["storage_path"]])
-        repo.delete_file(user.id, file_id)
+        repo.delete_file(user.id, clean_file_id)
         repo.log_activity(
             user.id,
             action="delete",
             resource_type="file",
-            resource_id=file_id,
+            resource_id=clean_file_id,
             resource_name=record["file_name"],
         )
 
@@ -624,16 +665,19 @@ async def delete_file(
 # --- Text Snippets ---
 @router.get("/snippets", response_model=List[TextSnippetItem])
 async def list_snippets(
+    request: Request,
     folder_id: Optional[str] = Query(default=None),
     filter_folder: bool = Query(default=False),
-    search: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None, max_length=100),
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> List[TextSnippetItem]:
+    enforce_rate_limit(request, bucket="drive_snippets_read", limit=120, window_seconds=60)
+    clean_folder_id = validate_uuid(folder_id, "folder ID") if folder_id else None
     rows = await run_in_threadpool(
         repo.list_snippets,
         user.id,
-        folder_id=folder_id,
+        folder_id=clean_folder_id,
         filter_folder=filter_folder,
         search=search,
     )
@@ -643,16 +687,20 @@ async def list_snippets(
 @router.post("/snippets", response_model=TextSnippetItem, status_code=status.HTTP_201_CREATED)
 async def create_snippet(
     body: TextSnippetCreateRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> TextSnippetItem:
+    enforce_rate_limit(request, bucket="drive_snippets_write", limit=60, window_seconds=60)
+    clean_folder_id = validate_uuid(body.folder_id, "folder ID") if body.folder_id else None
+
     def _create():
-        if body.folder_id and not repo.get_folder(user.id, body.folder_id):
+        if clean_folder_id and not repo.get_folder(user.id, clean_folder_id):
             raise HTTPException(status_code=404, detail="Folder not found.")
         title = body.title.strip()
         if not title:
             raise HTTPException(status_code=400, detail="Title is required.")
-        created = repo.create_snippet(user.id, title, body.content, folder_id=body.folder_id)
+        created = repo.create_snippet(user.id, title, body.content, folder_id=clean_folder_id)
         repo.log_activity(
             user.id,
             action="create_snippet",
@@ -669,11 +717,16 @@ async def create_snippet(
 async def update_snippet(
     snippet_id: str,
     body: TextSnippetUpdateRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> TextSnippetItem:
+    enforce_rate_limit(request, bucket="drive_snippets_write", limit=60, window_seconds=60)
+    clean_snippet_id = validate_uuid(snippet_id, "snippet ID")
+    clean_folder_id = validate_uuid(body.folder_id, "folder ID") if body.folder_id else None
+
     def _update():
-        existing = repo.get_snippet(user.id, snippet_id)
+        existing = repo.get_snippet(user.id, clean_snippet_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Text snippet not found.")
         updates: Dict[str, object] = {}
@@ -682,10 +735,10 @@ async def update_snippet(
         if body.content is not None:
             updates["content"] = body.content
         if body.folder_id is not None:
-            if body.folder_id and not repo.get_folder(user.id, body.folder_id):
+            if clean_folder_id and not repo.get_folder(user.id, clean_folder_id):
                 raise HTTPException(status_code=404, detail="Folder not found.")
-            updates["folder_id"] = body.folder_id or None
-        updated = repo.update_snippet(user.id, snippet_id, updates)
+            updates["folder_id"] = clean_folder_id or None
+        updated = repo.update_snippet(user.id, clean_snippet_id, updates)
         if not updated:
             raise HTTPException(status_code=404, detail="Text snippet not found.")
         return _to_snippet_item(updated)
@@ -696,19 +749,23 @@ async def update_snippet(
 @router.delete("/snippets/{snippet_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_snippet(
     snippet_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> Response:
+    enforce_rate_limit(request, bucket="drive_snippets_write", limit=60, window_seconds=60)
+    clean_snippet_id = validate_uuid(snippet_id, "snippet ID")
+
     def _delete():
-        existing = repo.get_snippet(user.id, snippet_id)
+        existing = repo.get_snippet(user.id, clean_snippet_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Text snippet not found.")
-        repo.delete_snippet(user.id, snippet_id)
+        repo.delete_snippet(user.id, clean_snippet_id)
         repo.log_activity(
             user.id,
             action="delete",
             resource_type="snippet",
-            resource_id=snippet_id,
+            resource_id=clean_snippet_id,
             resource_name=existing["title"],
         )
 
@@ -719,22 +776,33 @@ async def delete_snippet(
 # --- Shared Links ---
 @router.get("/shares", response_model=List[SharedLinkItem])
 async def list_shares(
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> List[SharedLinkItem]:
+    enforce_rate_limit(request, bucket="drive_shares_list", limit=60, window_seconds=60)
+
     def _list():
         rows = repo.list_shared_links(user.id)
+        file_ids = [r["file_id"] for r in rows if r.get("file_id")]
+        folder_ids = [r["folder_id"] for r in rows if r.get("folder_id")]
+        snippet_ids = [r["snippet_id"] for r in rows if r.get("snippet_id")]
+
+        files_map = repo.get_files_by_ids(user.id, file_ids)
+        folders_map = repo.get_folders_by_ids(user.id, folder_ids)
+        snippets_map = repo.get_snippets_by_ids(user.id, snippet_ids)
+
         items: List[SharedLinkItem] = []
         for r in rows:
             name = None
             if r.get("file_id"):
-                f = repo.get_file(user.id, r["file_id"])
+                f = files_map.get(r["file_id"])
                 name = f["file_name"] if f else "Deleted file"
             elif r.get("folder_id"):
-                fld = repo.get_folder(user.id, r["folder_id"])
+                fld = folders_map.get(r["folder_id"])
                 name = fld["name"] if fld else "Deleted folder"
             elif r.get("snippet_id"):
-                sn = repo.get_snippet(user.id, r["snippet_id"])
+                sn = snippets_map.get(r["snippet_id"])
                 name = sn["title"] if sn else "Deleted snippet"
             items.append(
                 SharedLinkItem(
@@ -760,9 +828,13 @@ async def list_shares(
 @router.post("/shares", response_model=SharedLinkItem, status_code=status.HTTP_201_CREATED)
 async def create_share_link(
     body: SharedLinkCreateRequest,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> SharedLinkItem:
+    enforce_rate_limit(request, bucket="drive_shares_write", limit=40, window_seconds=60)
+    clean_resource_id = validate_uuid(body.resource_id, "resource ID")
+
     def _create():
         target_name = ""
         record = {
@@ -780,19 +852,19 @@ async def create_share_link(
             ),
         }
         if body.resource_type == "file":
-            f = repo.get_file(user.id, body.resource_id)
+            f = repo.get_file(user.id, clean_resource_id)
             if not f:
                 raise HTTPException(status_code=404, detail="File not found.")
             record["file_id"] = f["id"]
             target_name = f["file_name"]
         elif body.resource_type == "folder":
-            fld = repo.get_folder(user.id, body.resource_id)
+            fld = repo.get_folder(user.id, clean_resource_id)
             if not fld:
                 raise HTTPException(status_code=404, detail="Folder not found.")
             record["folder_id"] = fld["id"]
             target_name = fld["name"]
         else:
-            sn = repo.get_snippet(user.id, body.resource_id)
+            sn = repo.get_snippet(user.id, clean_resource_id)
             if not sn:
                 raise HTTPException(status_code=404, detail="Text snippet not found.")
             record["snippet_id"] = sn["id"]
@@ -803,7 +875,7 @@ async def create_share_link(
             user.id,
             action="share",
             resource_type=body.resource_type,
-            resource_id=body.resource_id,
+            resource_id=clean_resource_id,
             resource_name=target_name,
             details={"expires_in_hours": body.expires_in_hours, "protected": bool(body.password)},
         )
@@ -828,21 +900,25 @@ async def create_share_link(
 @router.post("/shares/{share_id}/revoke", response_model=SharedLinkItem)
 async def revoke_share_link(
     share_id: str,
+    request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> SharedLinkItem:
+    enforce_rate_limit(request, bucket="drive_shares_write", limit=40, window_seconds=60)
+    clean_share_id = validate_uuid(share_id, "share ID")
+
     def _revoke():
-        existing = repo.get_shared_link_by_id(user.id, share_id)
+        existing = repo.get_shared_link_by_id(user.id, clean_share_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Share link not found.")
-        updated = repo.revoke_shared_link(user.id, share_id)
+        updated = repo.revoke_shared_link(user.id, clean_share_id)
         if not updated:
             raise HTTPException(status_code=404, detail="Share link not found.")
         repo.log_activity(
             user.id,
             action="revoke_share",
             resource_type="share",
-            resource_id=share_id,
+            resource_id=clean_share_id,
             resource_name=existing["token"],
         )
         return SharedLinkItem(
@@ -865,10 +941,12 @@ async def revoke_share_link(
 # --- Activity Log ---
 @router.get("/activity", response_model=List[ActivityItem])
 async def list_activity(
+    request: Request,
     limit: int = Query(default=30, ge=1, le=100),
     user: AuthenticatedUser = Depends(get_current_user),
     repo: SupabaseDriveRepository = Depends(get_drive_repo),
 ) -> List[ActivityItem]:
+    enforce_rate_limit(request, bucket="drive_activity", limit=60, window_seconds=60)
     rows = await run_in_threadpool(repo.list_activity, user.id, limit=limit)
     return [
         ActivityItem(

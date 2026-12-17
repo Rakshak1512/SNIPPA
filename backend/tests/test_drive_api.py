@@ -229,6 +229,18 @@ class FakeDriveRepository:
         self.shares[sid] = row
         return dict(row)
 
+    def get_files_by_ids(self, user_id: str, ids: List[str]):
+        id_set = set(ids)
+        return {k: v for k, v in self.files.items() if k in id_set and v["user_id"] == user_id}
+
+    def get_folders_by_ids(self, user_id: str, ids: List[str]):
+        id_set = set(ids)
+        return {k: v for k, v in self.folders.items() if k in id_set and v["user_id"] == user_id}
+
+    def get_snippets_by_ids(self, user_id: str, ids: List[str]):
+        id_set = set(ids)
+        return {k: v for k, v in self.snippets.items() if k in id_set and v["user_id"] == user_id}
+
     def list_shared_links(self, user_id: str):
         return [dict(s) for s in self.shares.values() if s["user_id"] == user_id]
 

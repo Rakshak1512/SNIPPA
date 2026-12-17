@@ -1,8 +1,8 @@
+import threading
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from app.config import Settings, get_settings
 
@@ -25,14 +25,45 @@ def parse_iso(value: Any) -> datetime:
     raise ValueError(f"Unsupported datetime value: {value!r}")
 
 
-@lru_cache
+_thread_local = threading.local()
+
+
+def _client_cache_clear() -> None:
+    global _thread_local
+    _thread_local = threading.local()
+
+
 def get_supabase_client() -> Client:
+    """
+    Return a thread-local Supabase client so concurrent FastAPI worker threads
+    never share a single non-thread-safe httpx.Client connection pool.
+    """
     settings = get_settings()
     if not settings.supabase_url or not settings.supabase_service_role_key:
         raise RuntimeError(
             "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in the environment."
         )
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    cached_key = (settings.supabase_url, settings.supabase_service_role_key)
+    client = getattr(_thread_local, "client", None)
+    client_key = getattr(_thread_local, "client_key", None)
+    if client is None or client_key != cached_key:
+        options = ClientOptions(
+            auto_refresh_token=False,
+            persist_session=False,
+            postgrest_client_timeout=15,
+            storage_client_timeout=30,
+        )
+        client = create_client(
+            settings.supabase_url,
+            settings.supabase_service_role_key,
+            options=options,
+        )
+        _thread_local.client = client
+        _thread_local.client_key = cached_key
+    return client
+
+
+get_supabase_client.cache_clear = _client_cache_clear  # type: ignore[attr-defined]
 
 
 class SupabasePadRepository:

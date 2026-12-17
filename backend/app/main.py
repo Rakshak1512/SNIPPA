@@ -1,11 +1,59 @@
-from fastapi import FastAPI, Request, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from postgrest.exceptions import APIError as PostgrestAPIError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
+from app.rate_limit import get_client_ip, rate_limiter
 from app.routers import auth, drive, files, health, internal, pads, shares
+
+MAX_JSON_BODY_BYTES = 2 * 1024 * 1024      # 2 MB cap for non-file API requests
+MAX_UPLOAD_BODY_BYTES = 55 * 1024 * 1024   # 55 MB cap for multipart uploads
+
+
+class GlobalProtectionMiddleware(BaseHTTPMiddleware):
+    """
+    Global DoS protection:
+    - Enforces request body size bounds before reading memory
+    - Applies per-IP burst & sustained rate limits across every route
+    - Caps simultaneous in-flight requests per IP
+    """
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        content_length_raw = request.headers.get("content-length")
+        if content_length_raw:
+            try:
+                content_length = int(content_length_raw)
+            except ValueError:
+                return JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+            content_type = (request.headers.get("content-type") or "").lower()
+            limit = MAX_UPLOAD_BODY_BYTES if "multipart/form-data" in content_type else MAX_JSON_BODY_BYTES
+            if content_length > limit:
+                return JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content={"detail": "Request payload exceeds maximum allowed size."},
+                )
+
+        ip = get_client_ip(request)
+        try:
+            rate_limiter.check(f"global_burst:{ip}", limit=80, window_seconds=10, ip_for_ban=ip)
+            rate_limiter.check(f"global_min:{ip}", limit=300, window_seconds=60, ip_for_ban=ip)
+            with rate_limiter.limit_concurrency("global_inflight", ip, max_concurrent=16):
+                return await call_next(request)
+        except HTTPException as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail},
+                headers=dict(exc.headers or {}),
+            )
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -18,6 +66,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         response.headers.setdefault(
             "Permissions-Policy",
             "geolocation=(), microphone=(), camera=()",
@@ -27,6 +76,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "Content-Security-Policy",
                 "default-src 'none'; frame-ancestors 'none'",
             )
+        if request.url.path.startswith(("/api/drive/", "/api/auth/", "/api/shares/")):
+            response.headers.setdefault("Cache-Control", "no-store")
         if self.is_production:
             response.headers.setdefault(
                 "Strict-Transport-Security",
@@ -79,8 +130,10 @@ def create_app() -> FastAPI:
             content={"detail": "Internal server error."},
         )
 
-    # Security headers inside, CORSMiddleware outermost so CORS headers apply even on error responses
+    # Order: GZip + SecurityHeaders + GlobalProtection inside, CORSMiddleware outermost so CORS headers apply to 413/429/500 responses too
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(SecurityHeadersMiddleware, is_production=settings.is_production)
+    app.add_middleware(GlobalProtectionMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

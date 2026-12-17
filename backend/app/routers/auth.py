@@ -13,7 +13,7 @@ from app.drive_models import (
     AuthSessionResponse,
     AuthUserInfo,
 )
-from app.rate_limit import enforce_rate_limit
+from app.rate_limit import enforce_rate_limit, get_client_ip, rate_limiter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -94,6 +94,7 @@ async def login(
     except HTTPException:
         raise
     except Exception as exc:
+        rate_limiter.record_strike(get_client_ip(request))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",

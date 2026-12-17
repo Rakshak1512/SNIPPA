@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from supabase import Client
 
 from app.database import utc_now_iso
+from app.security import sanitize_search_query
 
 
 class SupabaseDriveRepository:
@@ -145,8 +146,9 @@ class SupabaseDriveRepository:
                 query = query.eq("folder_id", folder_id)
         if category:
             query = query.eq("category", category)
-        if search:
-            query = query.ilike("file_name", f"%{search.strip()}%")
+        safe_search = sanitize_search_query(search)
+        if safe_search:
+            query = query.ilike("file_name", f"%{safe_search}%")
         res = (
             query.order("created_at", desc=True)
             .range(offset, offset + limit - 1)
@@ -279,8 +281,9 @@ class SupabaseDriveRepository:
                 query = query.is_("folder_id", "null")
             else:
                 query = query.eq("folder_id", folder_id)
-        if search:
-            query = query.ilike("title", f"%{search.strip()}%")
+        safe_search = sanitize_search_query(search)
+        if safe_search:
+            query = query.ilike("title", f"%{safe_search}%")
         res = query.order("updated_at", desc=True).execute()
         return list(res.data or [])
 
@@ -341,6 +344,42 @@ class SupabaseDriveRepository:
         if not res.data:
             raise RuntimeError("Failed to create share link.")
         return res.data[0]
+
+    def get_files_by_ids(self, user_id: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        if not ids:
+            return {}
+        res = (
+            self.client.table("files")
+            .select("id,file_name")
+            .eq("user_id", user_id)
+            .in_("id", list(set(ids)))
+            .execute()
+        )
+        return {r["id"]: r for r in (res.data or [])}
+
+    def get_folders_by_ids(self, user_id: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        if not ids:
+            return {}
+        res = (
+            self.client.table("folders")
+            .select("id,name")
+            .eq("user_id", user_id)
+            .in_("id", list(set(ids)))
+            .execute()
+        )
+        return {r["id"]: r for r in (res.data or [])}
+
+    def get_snippets_by_ids(self, user_id: str, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        if not ids:
+            return {}
+        res = (
+            self.client.table("text_snippets")
+            .select("id,title")
+            .eq("user_id", user_id)
+            .in_("id", list(set(ids)))
+            .execute()
+        )
+        return {r["id"]: r for r in (res.data or [])}
 
     def list_shared_links(self, user_id: str) -> List[Dict[str, Any]]:
         res = (

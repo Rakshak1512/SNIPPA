@@ -4,6 +4,7 @@ import hmac
 import json
 import re
 import time
+import uuid
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import quote
 
@@ -213,69 +214,24 @@ def validate_folder_name(raw_name: str) -> str:
     return cleaned
 
 
-def validate_drive_upload(
-    filename: str,
-    claimed_mime: Optional[str],
-    payload_bytes: bytes,
-) -> Tuple[str, str]:
-    """
-    Validate Drive file extension, MIME type, and basic magic bytes.
-    Returns (safe_mime_type, category).
-    """
-    ext = get_extension(filename)
-    if ext not in DRIVE_EXTENSION_CATEGORIES:
+def validate_uuid(raw_id: str, label: str = "ID") -> str:
+    try:
+        return str(uuid.UUID(str(raw_id).strip()))
+    except (ValueError, AttributeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type '{ext or 'unknown'}'. Upload a supported image, document, spreadsheet, presentation, video, audio, archive, or JSON/XML file.",
-        )
-
-    expected_mime, category = DRIVE_EXTENSION_CATEGORIES[ext]
-    if ext in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
-        detected = detect_safe_image_mime(payload_bytes)
-        if detected is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded image failed magic-byte validation.",
-            )
-        return detected, "image"
-
-    if ext == ".pdf" and len(payload_bytes) >= 4 and payload_bytes[:4] != b"%PDF":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded PDF failed header validation.",
-        )
-
-    normalized_claimed = (claimed_mime or "").split(";")[0].strip().lower()
-    safe_mime = normalized_claimed if normalized_claimed and normalized_claimed != "application/octet-stream" else expected_mime
-    if ext in {".xml"}:
-        # Force safe attachment handling if served via backend
-        safe_mime = "application/xml"
-    return safe_mime, category
-
-    detected_image = detect_safe_image_mime(payload_bytes)
-    if ext in IMAGE_EXTENSIONS or normalized_mime in SAFE_IMAGE_PREVIEW_MIMES:
-        if detected_image is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded image failed format verification.",
-            )
-        return detected_image, True
-
-    return normalized_mime or "application/octet-stream", False
+            detail=f"Invalid {label} format.",
+        ) from exc
 
 
-def validate_folder_name(raw_name: str) -> str:
-    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", (raw_name or "")).strip()
-    cleaned = cleaned.replace("/", "").replace("\\", "")
-    while ".." in cleaned:
-        cleaned = cleaned.replace("..", ".")
-    cleaned = cleaned.strip(". ")
-    if not cleaned or len(cleaned) > 120:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Folder name must be 1-120 valid characters.",
-        )
-    return cleaned
+def sanitize_search_query(raw_search: Optional[str]) -> Optional[str]:
+    if not raw_search:
+        return None
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", raw_search).strip()[:100]
+    if not cleaned:
+        return None
+    # Escape SQL LIKE/ILIKE wildcards so user queries match literal characters
+    return cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def validate_drive_upload(

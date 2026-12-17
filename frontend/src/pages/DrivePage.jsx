@@ -61,6 +61,12 @@ export default function DrivePage() {
   const [activeTab, setActiveTab] = useState('all');
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 280);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const [overview, setOverview] = useState(null);
   const [allFolders, setAllFolders] = useState([]);
@@ -115,7 +121,7 @@ export default function DrivePage() {
     setLoading(true);
     try {
       const scope =
-        activeTab === 'all' && !searchQuery.trim()
+        activeTab === 'all' && !debouncedSearch.trim()
           ? 'folder'
           : 'all';
       const categoryFilter = ['image', 'document', 'video'].includes(activeTab)
@@ -129,11 +135,11 @@ export default function DrivePage() {
           folderId: currentFolderId,
           scope,
           category: categoryFilter,
-          search: searchQuery,
+          search: debouncedSearch,
           limit: PAGE_SIZE,
           offset: 0,
         }),
-        driveApi.listSnippets({ search: searchQuery }),
+        driveApi.listSnippets({ search: debouncedSearch }),
         driveApi.listShares(),
         driveApi.listActivity(30),
       ]);
@@ -156,7 +162,7 @@ export default function DrivePage() {
     } finally {
       setLoading(false);
     }
-  }, [session?.access_token, activeTab, currentFolderId, searchQuery, navigate, pushToast]);
+  }, [session?.access_token, activeTab, currentFolderId, debouncedSearch, navigate, pushToast]);
 
   useEffect(() => {
     loadDashboard();

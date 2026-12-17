@@ -12,7 +12,7 @@ from app.drive_models import (
     ShareMetadataResponse,
 )
 from app.drive_repository import SupabaseDriveRepository
-from app.rate_limit import enforce_rate_limit
+from app.rate_limit import enforce_rate_limit, get_client_ip, rate_limiter
 from app.routers.drive import (
     _to_drive_file_item,
     _to_folder_item,
@@ -75,6 +75,7 @@ async def access_shared_resource(
         pw_hash = share.get("password_hash")
         if pw_hash:
             if not body.password or not verify_password(body.password, pw_hash):
+                rate_limiter.record_strike(get_client_ip(request))
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Incorrect share password.",

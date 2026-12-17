@@ -20,7 +20,7 @@ from app.models import (
     PadUpdateRequest,
     PadUpdateResponse,
 )
-from app.rate_limit import enforce_rate_limit
+from app.rate_limit import enforce_rate_limit, get_client_ip, rate_limiter
 from app.security import (
     create_pad_token,
     hash_password,
@@ -186,6 +186,7 @@ async def unlock_pad(
 
     valid = await run_in_threadpool(verify_password, body.password, pw_hash)
     if not valid:
+        rate_limiter.record_strike(get_client_ip(request))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect password.",
@@ -328,11 +329,18 @@ async def pad_websocket(
             await websocket.close(code=1008)
             return
 
-    await realtime_hub.connect(clean_slug, websocket)
+    client_ip = get_client_ip(websocket)  # type: ignore[arg-type]
+    accepted = await realtime_hub.connect(clean_slug, websocket, client_ip=client_ip)
+    if not accepted:
+        return
     try:
         await websocket.send_json({"type": "connected", "slug": clean_slug})
         while True:
             msg = await websocket.receive_text()
+            if len(msg) > 1024:
+                await websocket.close(code=1009)
+                await realtime_hub.disconnect(clean_slug, websocket)
+                return
             if msg == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
