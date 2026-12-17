@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { FileUp, FolderUp, UploadCloud } from 'lucide-react';
-import { extractDroppedItems } from '../utils/compression.js';
+import { extractDroppedItems, readDirectoryHandleRecursive } from '../utils/compression.js';
 import { formatBytes } from '../utils/format.js';
 
-export function FileDropzone({ disabled, uploads, onUploadItems }) {
+export function FileDropzone({ disabled, uploads, onUploadItems, onNotify }) {
   const fileInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -21,8 +21,13 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
 
   const handleFolderPicked = async (inputEl) => {
     const fileList = inputEl?.files;
-    if (!fileList || fileList.length === 0 || disabled) return;
+    if (!fileList || disabled) return;
     const files = Array.from(fileList);
+    if (files.length === 0) {
+      onNotify?.('Selected folder is empty or contains no readable files.', 'error');
+      if (inputEl) inputEl.value = '';
+      return;
+    }
     const firstRel = (files[0]?.webkitRelativePath || '').replace(/\\/g, '/');
     const folderName = firstRel.split('/')[0] || 'folder';
     const entries = files.map((file) => ({
@@ -30,11 +35,45 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
       file,
     }));
     try {
-      // Await full compression/upload BEFORE clearing input.value so Chromium keeps File handles valid
       await onUploadItems({ looseFiles: [], folders: [{ name: folderName, entries }] });
     } finally {
       if (inputEl) inputEl.value = '';
     }
+  };
+
+  const handleAddFolderClick = async () => {
+    if (disabled) return;
+
+    // Prefer File System Access API on Chromium desktop for reliable folder reads
+    if (typeof window.showDirectoryPicker === 'function') {
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        const entries = await readDirectoryHandleRecursive(dirHandle, dirHandle.name);
+        if (entries.length === 0) {
+          onNotify?.(`Folder "${dirHandle.name}" is empty or contains no readable files.`, 'error');
+          return;
+        }
+        await onUploadItems({
+          looseFiles: [],
+          folders: [{ name: dirHandle.name, entries }],
+        });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        // Fall through to webkitdirectory input if SecurityError or unsupported in context
+      }
+    }
+
+    const input = folderInputRef.current;
+    if (!input) return;
+    if (!('webkitdirectory' in input)) {
+      onNotify?.(
+        'This browser does not support folder selection. Please drag-and-drop or upload a .zip file.',
+        'error'
+      );
+      return;
+    }
+    input.click();
   };
 
   const handleDrop = async (e) => {
@@ -42,9 +81,11 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
     setDragging(false);
     if (disabled) return;
     const extracted = await extractDroppedItems(e.dataTransfer);
-    if (extracted.looseFiles.length > 0 || extracted.folders.length > 0) {
-      await onUploadItems(extracted);
+    if (extracted.looseFiles.length === 0 && extracted.folders.length === 0) {
+      onNotify?.('No readable files or folders found in drop.', 'error');
+      return;
     }
+    await onUploadItems(extracted);
   };
 
   return (
@@ -73,7 +114,6 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
           ref={folderInputRef}
           type="file"
           webkitdirectory=""
-          directory=""
           multiple
           hidden
           disabled={disabled}
@@ -109,7 +149,7 @@ export function FileDropzone({ disabled, uploads, onUploadItems }) {
             type="button"
             className="btn btn-sm"
             disabled={disabled}
-            onClick={() => folderInputRef.current?.click()}
+            onClick={handleAddFolderClick}
           >
             <FolderUp size={14} />
             <span>Add folder</span>

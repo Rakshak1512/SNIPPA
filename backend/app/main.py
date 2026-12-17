@@ -55,6 +55,13 @@ def create_app() -> FastAPI:
                     "detail": "Supabase tables are not created yet. Run supabase/schema.sql in your Supabase SQL Editor, then retry."
                 },
             )
+        if "pads_slug_format_chk" in msg:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "detail": "Database constraint still requires lowercase pad names. Run supabase/migrate_exact_case.sql in Supabase SQL Editor."
+                },
+            )
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"detail": "Database request failed. Check Supabase configuration and schema."},

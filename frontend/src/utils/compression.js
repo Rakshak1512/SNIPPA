@@ -466,7 +466,33 @@ async function readDirectoryEntryRecursive(dirEntry, prefix) {
 }
 
 /**
+ * Recursively collect files from a FileSystemDirectoryHandle (showDirectoryPicker).
+ */
+export async function readDirectoryHandleRecursive(dirHandle, prefix = dirHandle.name) {
+  const collected = [];
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (handle.kind === 'file') {
+      try {
+        const file = await handle.getFile();
+        collected.push({ path: `${prefix}/${name}`, file });
+      } catch {
+        // Skip unreadable entry
+      }
+    } else if (handle.kind === 'directory') {
+      try {
+        const nested = await readDirectoryHandleRecursive(handle, `${prefix}/${name}`);
+        collected.push(...nested);
+      } catch {
+        // Skip unreadable directory
+      }
+    }
+  }
+  return collected;
+}
+
+/**
  * Extract both loose files and folders from a drag-and-drop DataTransfer.
+ * Captures all DataTransferItem entries synchronously before awaiting async reads.
  */
 export async function extractDroppedItems(dataTransfer) {
   const items = Array.from(dataTransfer?.items || []);
@@ -479,20 +505,29 @@ export async function extractDroppedItems(dataTransfer) {
     };
   }
 
+  // Must extract all entries synchronously before any await because Chrome clears DataTransferItemList on yield
+  const syncSnapshots = items
+    .filter((item) => item.kind === 'file')
+    .map((item) => ({
+      entry: item.webkitGetAsEntry(),
+      fallbackFile: item.getAsFile(),
+    }));
+
   const looseFiles = [];
   const folders = [];
 
-  for (const item of items) {
-    if (item.kind !== 'file') continue;
-    const entry = item.webkitGetAsEntry();
+  for (const { entry, fallbackFile } of syncSnapshots) {
     if (!entry) {
-      const f = item.getAsFile();
-      if (f) looseFiles.push(f);
+      if (fallbackFile) looseFiles.push(fallbackFile);
       continue;
     }
     if (entry.isFile) {
-      const f = await new Promise((resolve, reject) => entry.file(resolve, reject));
-      looseFiles.push(f);
+      try {
+        const f = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        looseFiles.push(f);
+      } catch {
+        if (fallbackFile) looseFiles.push(fallbackFile);
+      }
     } else if (entry.isDirectory) {
       const entries = await readDirectoryEntryRecursive(entry, entry.name);
       folders.push({ name: entry.name, entries });

@@ -600,6 +600,7 @@ export default function PadPage({ online }) {
             disabled={!online}
             uploads={uploads}
             onUploadItems={handleUploadItems}
+            onNotify={pushToast}
           />
 
           <FileList
