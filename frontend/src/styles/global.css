@@ -156,7 +156,7 @@ a {
   color: var(--danger);
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+@media (any-hover: hover) and (min-width: 769px) {
   .btn {
     transition: background var(--transition-fast), border-color var(--transition-fast),
       transform var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
@@ -164,7 +164,8 @@ a {
   .btn:hover:not(:disabled) {
     background: var(--bg-elevated);
     border-color: var(--border-strong);
-    transform: translateY(-1px);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
   }
   .btn:active:not(:disabled) {
     transform: translateY(0);
@@ -172,7 +173,7 @@ a {
   .btn-primary:hover:not(:disabled) {
     background: linear-gradient(180deg, #4adeaa 0%, #14c98d 100%);
     border-color: rgba(110, 231, 183, 0.7);
-    box-shadow: 0 8px 22px rgba(16, 185, 129, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    box-shadow: 0 10px 24px rgba(16, 185, 129, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   }
   .btn-ghost:hover:not(:disabled) {
     background: var(--bg-subtle);
@@ -563,7 +564,12 @@ a {
   background: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.18), var(--accent-soft) 80%);
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+@media (any-hover: hover) and (min-width: 769px) {
+  .app-shell {
+    background-image:
+      radial-gradient(360px circle at var(--mx, 50%) var(--my, -10%), rgba(16, 185, 129, 0.14), transparent 72%),
+      radial-gradient(ellipse 68% 38% at 50% -10%, rgba(16, 185, 129, 0.12), transparent 70%);
+  }
   .dropzone {
     transition: border-color var(--transition-fast), background var(--transition-fast),
       transform var(--transition-fast);
@@ -571,7 +577,7 @@ a {
   .dropzone:hover {
     border-color: var(--accent);
     background: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.18), var(--accent-soft) 80%);
-    transform: translateY(-1px);
+    transform: translateY(-2px);
   }
 }
 
@@ -671,15 +677,15 @@ a {
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+@media (any-hover: hover) and (min-width: 769px) {
   .file-card {
     transition: border-color var(--transition-fast), background var(--transition-fast),
       transform var(--transition-fast);
   }
   .file-card:hover {
-    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
     background: var(--bg-elevated);
-    transform: translateY(-1px);
+    transform: translateY(-2px);
   }
 }
 

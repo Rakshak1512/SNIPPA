@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Header } from './components/Header.jsx';
 import { useOnlineStatus } from './hooks/useOnlineStatus.js';
@@ -46,10 +46,37 @@ class PageErrorBoundary extends Component {
 
 export default function App() {
   const online = useOnlineStatus();
+  const shellRef = useRef(null);
+
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(any-hover: hover) and (min-width: 769px)');
+    if (!mq.matches) return undefined;
+
+    let raf = 0;
+    const onPointerMove = (e) => {
+      if (e.pointerType === 'touch') return;
+      if (raf) return;
+      const x = e.clientX;
+      const y = e.clientY;
+      raf = requestAnimationFrame(() => {
+        el.style.setProperty('--mx', `${x}px`);
+        el.style.setProperty('--my', `${y}px`);
+        raf = 0;
+      });
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
 
   return (
     <BrowserRouter>
-      <div className="app-shell">
+      <div ref={shellRef} className="app-shell">
         <Header online={online} />
         <PageErrorBoundary>
           <Suspense
