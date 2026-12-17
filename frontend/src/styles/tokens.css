@@ -3,27 +3,27 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Dark mode only palette */
-  --bg-page: #090b0f;
-  --bg-surface: #11151d;
-  --bg-subtle: #171c26;
-  --bg-elevated: #1c222e;
+  /* Dark mode only palette: Deep Charcoal Black */
+  --bg-page: #0a0c0b;
+  --bg-surface: #111513;
+  --bg-subtle: #171d1a;
+  --bg-elevated: #1c2420;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
 
-  --text-primary: #f4f7fb;
-  --text-secondary: #a9b4c6;
-  --text-muted: #7b869a;
+  --text-primary: #f3f7f5;
+  --text-secondary: #a4b2ac;
+  --text-muted: #707e78;
 
-  /* Single brand accent: Electric Cobalt */
-  --accent: #4f8bff;
-  --accent-hover: #699eff;
-  --accent-soft: rgba(79, 139, 255, 0.14);
-  --accent-glow: rgba(79, 139, 255, 0.28);
-  --accent-contrast: #061022;
+  /* Single brand accent: Emerald Mint */
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-glow: rgba(16, 185, 129, 0.28);
+  --accent-contrast: #031f14;
 
-  --success: #4ade80;
-  --success-soft: rgba(74, 222, 128, 0.14);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
   --warning: #fbbf24;
   --warning-soft: rgba(251, 191, 36, 0.14);
   --danger: #f87171;
