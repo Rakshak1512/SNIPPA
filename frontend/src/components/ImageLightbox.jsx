@@ -1,9 +1,12 @@
-import { useEffect } from 'react';
-import { Download, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Copy, Download, Link2, X } from 'lucide-react';
 import { resolveApiUrl } from '../utils/api.js';
+import { copyImageFromUrl, copyText } from '../utils/clipboard.js';
 import { formatBytes } from '../utils/format.js';
 
-export default function ImageLightbox({ file, onClose }) {
+export default function ImageLightbox({ file, onClose, onNotify }) {
+  const [copying, setCopying] = useState(false);
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
@@ -13,6 +16,39 @@ export default function ImageLightbox({ file, onClose }) {
   }, [onClose]);
 
   if (!file) return null;
+
+  const handleCopyImage = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const res = await copyImageFromUrl(resolveApiUrl(file.preview_url));
+      if (res.ok) {
+        onNotify?.('Image copied successfully!');
+      } else {
+        onNotify?.(res.error || 'Copy failed. Please try again.', 'error');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const rawUrl = file.preview_url || file.download_url;
+      const fullUrl = resolveApiUrl(rawUrl);
+      const absUrl = fullUrl.startsWith('http') ? fullUrl : `${window.location.origin}${fullUrl}`;
+      const res = await copyText(absUrl);
+      if (res.ok) {
+        onNotify?.('File link copied!');
+      } else {
+        onNotify?.(res.error || 'Copy failed. Please try again.', 'error');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
 
   return (
     <div
@@ -45,6 +81,24 @@ export default function ImageLightbox({ file, onClose }) {
           <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
             {formatBytes(file.stored_size)}
           </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={handleCopyImage}
+            disabled={copying}
+          >
+            <Copy size={14} />
+            <span>Copy Image</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={handleCopyLink}
+            disabled={copying}
+          >
+            <Link2 size={14} />
+            <span>Copy Image Link</span>
+          </button>
           <a
             href={resolveApiUrl(file.download_url)}
             download={file.original_filename}

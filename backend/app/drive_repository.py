@@ -1,9 +1,24 @@
+from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from supabase import Client
 
-from app.database import utc_now_iso
+from app.database import parse_iso, utc_now, utc_now_iso
 from app.security import sanitize_search_query
+
+
+def _default_expires_iso() -> str:
+    return (utc_now() + timedelta(hours=24)).isoformat()
+
+
+def _is_active_row(row: Dict[str, Any]) -> bool:
+    exp = row.get("expires_at")
+    if not exp:
+        return True
+    try:
+        return parse_iso(exp) > utc_now()
+    except Exception:
+        return True
 
 
 class SupabaseDriveRepository:
@@ -48,7 +63,7 @@ class SupabaseDriveRepository:
             else:
                 query = query.eq("parent_id", parent_id)
         res = query.order("name", desc=False).execute()
-        return list(res.data or [])
+        return [r for r in (res.data or []) if _is_active_row(r)]
 
     def get_folder(self, user_id: str, folder_id: str) -> Optional[Dict[str, Any]]:
         res = (
@@ -59,7 +74,8 @@ class SupabaseDriveRepository:
             .limit(1)
             .execute()
         )
-        return res.data[0] if res.data else None
+        row = res.data[0] if res.data else None
+        return row if row and _is_active_row(row) else None
 
     def find_folder_by_name(
         self,
@@ -78,7 +94,8 @@ class SupabaseDriveRepository:
         else:
             query = query.eq("parent_id", parent_id)
         res = query.limit(1).execute()
-        return res.data[0] if res.data else None
+        row = res.data[0] if res.data else None
+        return row if row and _is_active_row(row) else None
 
     def create_folder(
         self,
@@ -90,8 +107,13 @@ class SupabaseDriveRepository:
             "user_id": user_id,
             "parent_id": parent_id,
             "name": name,
+            "expires_at": _default_expires_iso(),
         }
-        res = self.client.table("folders").insert(payload).execute()
+        try:
+            res = self.client.table("folders").insert(payload).execute()
+        except Exception:
+            payload.pop("expires_at", None)
+            res = self.client.table("folders").insert(payload).execute()
         if not res.data:
             raise RuntimeError("Failed to create folder.")
         return res.data[0]
@@ -188,7 +210,8 @@ class SupabaseDriveRepository:
             .execute()
         )
         total = res.count if res.count is not None else len(res.data or [])
-        return list(res.data or []), int(total)
+        active_rows = [r for r in (res.data or []) if _is_active_row(r)]
+        return active_rows, int(total)
 
     def list_files_in_folders(self, user_id: str, folder_ids: List[str]) -> List[Dict[str, Any]]:
         if not folder_ids:
@@ -200,7 +223,7 @@ class SupabaseDriveRepository:
             .in_("folder_id", folder_ids)
             .execute()
         )
-        return list(res.data or [])
+        return [r for r in (res.data or []) if _is_active_row(r)]
 
     def get_file(self, user_id: str, file_id: str) -> Optional[Dict[str, Any]]:
         res = (
@@ -211,7 +234,8 @@ class SupabaseDriveRepository:
             .limit(1)
             .execute()
         )
-        return res.data[0] if res.data else None
+        row = res.data[0] if res.data else None
+        return row if row and _is_active_row(row) else None
 
     def find_file_in_folder(
         self,
@@ -230,10 +254,16 @@ class SupabaseDriveRepository:
         else:
             query = query.eq("folder_id", folder_id)
         res = query.limit(1).execute()
-        return res.data[0] if res.data else None
+        row = res.data[0] if res.data else None
+        return row if row and _is_active_row(row) else None
 
     def create_file(self, record: Dict[str, Any]) -> Dict[str, Any]:
-        res = self.client.table("files").insert(record).execute()
+        payload = {**record, "expires_at": record.get("expires_at") or _default_expires_iso()}
+        try:
+            res = self.client.table("files").insert(payload).execute()
+        except Exception:
+            payload.pop("expires_at", None)
+            res = self.client.table("files").insert(payload).execute()
         if not res.data:
             raise RuntimeError("Failed to create file record.")
         return res.data[0]
@@ -318,7 +348,7 @@ class SupabaseDriveRepository:
         if safe_search:
             query = query.ilike("title", f"%{safe_search}%")
         res = query.order("updated_at", desc=True).execute()
-        return list(res.data or [])
+        return [r for r in (res.data or []) if _is_active_row(r)]
 
     def get_snippet(self, user_id: str, snippet_id: str) -> Optional[Dict[str, Any]]:
         res = (
@@ -329,7 +359,8 @@ class SupabaseDriveRepository:
             .limit(1)
             .execute()
         )
-        return res.data[0] if res.data else None
+        row = res.data[0] if res.data else None
+        return row if row and _is_active_row(row) else None
 
     def create_snippet(
         self,
@@ -338,16 +369,18 @@ class SupabaseDriveRepository:
         content: str,
         folder_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        res = (
-            self.client.table("text_snippets")
-            .insert({
-                "user_id": user_id,
-                "title": title,
-                "content": content,
-                "folder_id": folder_id,
-            })
-            .execute()
-        )
+        payload = {
+            "user_id": user_id,
+            "title": title,
+            "content": content,
+            "folder_id": folder_id,
+            "expires_at": _default_expires_iso(),
+        }
+        try:
+            res = self.client.table("text_snippets").insert(payload).execute()
+        except Exception:
+            payload.pop("expires_at", None)
+            res = self.client.table("text_snippets").insert(payload).execute()
         if not res.data:
             raise RuntimeError("Failed to create text snippet.")
         return res.data[0]
@@ -496,3 +529,68 @@ class SupabaseDriveRepository:
             .execute()
         )
         return list(res.data or [])
+
+    # --- 24h Expiration Cleanup Helpers ---
+    def list_expired_drive_files(self, limit: int = 200) -> List[Dict[str, Any]]:
+        try:
+            res = (
+                self.client.table("files")
+                .select("*")
+                .lte("expires_at", utc_now_iso())
+                .limit(limit)
+                .execute()
+            )
+            return list(res.data or [])
+        except Exception:
+            return []
+
+    def list_expired_folders(self, limit: int = 200) -> List[Dict[str, Any]]:
+        try:
+            res = (
+                self.client.table("folders")
+                .select("*")
+                .lte("expires_at", utc_now_iso())
+                .limit(limit)
+                .execute()
+            )
+            return list(res.data or [])
+        except Exception:
+            return []
+
+    def list_expired_snippets(self, limit: int = 200) -> List[Dict[str, Any]]:
+        try:
+            res = (
+                self.client.table("text_snippets")
+                .select("*")
+                .lte("expires_at", utc_now_iso())
+                .limit(limit)
+                .execute()
+            )
+            return list(res.data or [])
+        except Exception:
+            return []
+
+    def list_expired_shares(self, limit: int = 200) -> List[Dict[str, Any]]:
+        try:
+            res = (
+                self.client.table("shared_links")
+                .select("*")
+                .lte("expires_at", utc_now_iso())
+                .limit(limit)
+                .execute()
+            )
+            return list(res.data or [])
+        except Exception:
+            return []
+
+    def delete_drive_file_unscoped(self, file_id: str) -> None:
+        self.client.table("files").delete().eq("id", file_id).execute()
+
+    def delete_folder_unscoped(self, folder_id: str) -> None:
+        self.client.table("folders").delete().eq("id", folder_id).execute()
+
+    def delete_snippet_unscoped(self, snippet_id: str) -> None:
+        self.client.table("text_snippets").delete().eq("id", snippet_id).execute()
+
+    def delete_share_unscoped(self, share_id: str) -> None:
+        self.client.table("shared_links").delete().eq("id", share_id).execute()

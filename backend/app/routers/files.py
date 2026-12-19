@@ -508,7 +508,10 @@ async def download_file_signed(
 
     mode, data_or_url, blob = await run_in_threadpool(_resolve_download)
     if mode == "expired":
-        raise HTTPException(status_code=status.HTTP_410_GONE, detail="This pad has expired.")
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This pad has expired and its content has been permanently deleted.",
+        )
     if mode == "missing":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found or expired.")
     if mode == "redirect":

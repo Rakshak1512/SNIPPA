@@ -124,6 +124,7 @@ def _to_drive_file_item(
         sha256=row["sha256"],
         created_at=parse_iso(row["created_at"]),
         updated_at=parse_iso(row["updated_at"]),
+        expires_at=parse_iso(row["expires_at"]) if row.get("expires_at") else None,
         preview_url=preview_url,
         download_url=download_url,
     )
@@ -137,6 +138,7 @@ def _to_folder_item(row: dict) -> FolderItem:
         name=row["name"],
         created_at=parse_iso(row["created_at"]),
         updated_at=parse_iso(row["updated_at"]),
+        expires_at=parse_iso(row["expires_at"]) if row.get("expires_at") else None,
     )
 
 
@@ -149,6 +151,7 @@ def _to_snippet_item(row: dict) -> TextSnippetItem:
         content=row["content"],
         created_at=parse_iso(row["created_at"]),
         updated_at=parse_iso(row["updated_at"]),
+        expires_at=parse_iso(row["expires_at"]) if row.get("expires_at") else None,
     )
 
 

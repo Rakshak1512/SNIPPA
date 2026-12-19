@@ -15,6 +15,7 @@ export function FileList({
   onLoadMore,
   onPreview,
   onDelete,
+  onNotify,
 }) {
   const pct = Math.min(100, Math.round((usedBytes / maxPadBytes) * 100));
 
@@ -58,6 +59,7 @@ export function FileList({
               nowMs={nowMs}
               onPreview={onPreview}
               onDelete={onDelete}
+              onNotify={onNotify}
               deleting={deletingId === item.id}
             />
           ))}

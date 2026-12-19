@@ -16,12 +16,15 @@ import {
   FolderUp,
   HardDrive,
   Image as ImageIcon,
+  Link2,
+  ListTree,
   LogOut,
   Move,
   Music,
   Plus,
   Search,
   Share2,
+  ShieldCheck,
   StickyNote,
   Trash2,
   UploadCloud,
@@ -35,6 +38,11 @@ import {
   driveApi,
   getStoredSession,
 } from '../utils/driveApi.js';
+import {
+  copyImageFromUrl,
+  copyText,
+  formatFolderHierarchyText,
+} from '../utils/clipboard.js';
 import { extractDroppedItems, readDirectoryHandleRecursive } from '../utils/compression.js';
 import { formatBytes } from '../utils/format.js';
 import { ToastContainer } from '../components/Toast.jsx';
@@ -81,6 +89,8 @@ export default function DrivePage() {
   const [snippets, setSnippets] = useState([]);
   const [shares, setShares] = useState([]);
   const [activities, setActivities] = useState([]);
+  const [cleanupStats, setCleanupStats] = useState(null);
+  const [copyBusy, setCopyBusy] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -134,7 +144,7 @@ export default function DrivePage() {
         : '';
       const [sortBy, sortDir] = sortOption.split(':');
 
-      const [ov, flds, filesRes, snips, shs, acts] = await Promise.all([
+      const [ov, flds, filesRes, snips, shs, acts, adminStats] = await Promise.all([
         driveApi.overview(),
         driveApi.listFolders({ allFolders: true }),
         driveApi.listFiles({
@@ -150,6 +160,7 @@ export default function DrivePage() {
         driveApi.listSnippets({ search: debouncedSearch }),
         driveApi.listShares(),
         driveApi.listActivity(30),
+        driveApi.getCleanupStats().catch(() => null),
       ]);
 
       setOverview(ov);
@@ -160,6 +171,7 @@ export default function DrivePage() {
       setSnippets(snips);
       setShares(shs);
       setActivities(acts);
+      setCleanupStats(adminStats);
     } catch (err) {
       if (err?.status === 401) {
         authApi.logout();
@@ -564,6 +576,22 @@ export default function DrivePage() {
                 </button>
               );
             })}
+            {cleanupStats && (
+              <button
+                type="button"
+                className={`btn btn-ghost ${activeTab === 'cleanup' ? 'is-active-nav' : ''}`}
+                style={{
+                  justifyContent: 'flex-start',
+                  width: '100%',
+                  background: activeTab === 'cleanup' ? 'var(--accent-soft)' : undefined,
+                  color: activeTab === 'cleanup' ? 'var(--accent)' : undefined,
+                }}
+                onClick={() => setActiveTab('cleanup')}
+              >
+                <ShieldCheck size={15} />
+                <span>Cleanup Monitor</span>
+              </button>
+            )}
           </div>
         </aside>
 
@@ -707,6 +735,81 @@ export default function DrivePage() {
                           <button
                             type="button"
                             className="btn btn-ghost btn-icon"
+                            title="Copy folder name"
+                            disabled={copyBusy}
+                            onClick={async () => {
+                              if (copyBusy) return;
+                              setCopyBusy(true);
+                              try {
+                                const res = await copyText(fld.name);
+                                pushToast(
+                                  res.ok ? 'Copied successfully!' : res.error || 'Copy failed. Please try again.',
+                                  res.ok ? 'success' : 'error'
+                                );
+                              } finally {
+                                setCopyBusy(false);
+                              }
+                            }}
+                          >
+                            <Copy size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            title="Copy folder contents hierarchy"
+                            disabled={copyBusy}
+                            onClick={async () => {
+                              if (copyBusy) return;
+                              setCopyBusy(true);
+                              try {
+                                const allRes = await driveApi.listFiles({ scope: 'all', limit: 100, offset: 0 });
+                                const treeText = formatFolderHierarchyText(fld, allFolders, allRes.items || []);
+                                const res = await copyText(treeText);
+                                pushToast(
+                                  res.ok ? 'Folder contents copied!' : res.error || 'Copy failed. Please try again.',
+                                  res.ok ? 'success' : 'error'
+                                );
+                              } catch {
+                                pushToast('Copy failed. Please try again.', 'error');
+                              } finally {
+                                setCopyBusy(false);
+                              }
+                            }}
+                          >
+                            <ListTree size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            title="Copy all file links in folder"
+                            disabled={copyBusy}
+                            onClick={async () => {
+                              if (copyBusy) return;
+                              setCopyBusy(true);
+                              try {
+                                const fRes = await driveApi.listFiles({ folderId: fld.id, scope: 'folder', limit: 100, offset: 0 });
+                                const links = (fRes.items || []).map((x) => x.download_url).filter(Boolean);
+                                if (!links.length) {
+                                  pushToast('No active file links in this folder.', 'error');
+                                  return;
+                                }
+                                const res = await copyText(links.join('\n'));
+                                pushToast(
+                                  res.ok ? 'File link copied!' : res.error || 'Copy failed. Please try again.',
+                                  res.ok ? 'success' : 'error'
+                                );
+                              } catch {
+                                pushToast('Copy failed. Please try again.', 'error');
+                              } finally {
+                                setCopyBusy(false);
+                              }
+                            }}
+                          >
+                            <Link2 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
                             title="Download folder as ZIP"
                             onClick={() => driveApi.downloadFolderZip(fld.id, fld.name)}
                           >
@@ -787,6 +890,74 @@ export default function DrivePage() {
                           </div>
 
                           <div className="file-actions">
+                            {f.category === 'image' && f.preview_url ? (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                title="Copy image"
+                                disabled={copyBusy}
+                                onClick={async () => {
+                                  if (copyBusy) return;
+                                  setCopyBusy(true);
+                                  try {
+                                    const res = await copyImageFromUrl(f.preview_url);
+                                    pushToast(
+                                      res.ok ? 'Image copied successfully!' : res.error || 'Copy failed. Please try again.',
+                                      res.ok ? 'success' : 'error'
+                                    );
+                                  } finally {
+                                    setCopyBusy(false);
+                                  }
+                                }}
+                              >
+                                <Copy size={15} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                title="Copy file name"
+                                disabled={copyBusy}
+                                onClick={async () => {
+                                  if (copyBusy) return;
+                                  setCopyBusy(true);
+                                  try {
+                                    const res = await copyText(f.file_name);
+                                    pushToast(
+                                      res.ok ? 'Copied successfully!' : res.error || 'Copy failed. Please try again.',
+                                      res.ok ? 'success' : 'error'
+                                    );
+                                  } finally {
+                                    setCopyBusy(false);
+                                  }
+                                }}
+                              >
+                                <Copy size={15} />
+                              </button>
+                            )}
+                            {f.download_url && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon"
+                                title="Copy file link"
+                                disabled={copyBusy}
+                                onClick={async () => {
+                                  if (copyBusy) return;
+                                  setCopyBusy(true);
+                                  try {
+                                    const res = await copyText(f.preview_url || f.download_url);
+                                    pushToast(
+                                      res.ok ? 'File link copied!' : res.error || 'Copy failed. Please try again.',
+                                      res.ok ? 'success' : 'error'
+                                    );
+                                  } finally {
+                                    setCopyBusy(false);
+                                  }
+                                }}
+                              >
+                                <Link2 size={15} />
+                              </button>
+                            )}
                             <button type="button" className="btn btn-ghost btn-icon" title="Preview" onClick={() => setPreviewFile(f)}>
                               <Eye size={15} />
                             </button>
@@ -1004,6 +1175,105 @@ export default function DrivePage() {
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+
+              {activeTab === 'cleanup' && cleanupStats && (
+                <div className="panel" style={{ padding: '1rem', gap: '1rem' }}>
+                  <div className="panel-header" style={{ margin: '-1rem -1rem 0', padding: '0.75rem 1rem' }}>
+                    <h2 className="panel-title">
+                      <ShieldCheck size={15} color="var(--accent)" />
+                      <span>Admin Cleanup Monitor (5-min Auto-Expiry)</span>
+                    </h2>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      {cleanupStats.last_successful_cleanup
+                        ? `Last run: ${new Date(cleanupStats.last_successful_cleanup).toLocaleString()}`
+                        : 'No completed cleanup runs yet'}
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    {[
+                      { label: 'Total Expired', value: cleanupStats.total_expired_items, color: 'var(--text-primary)' },
+                      { label: 'Deleted', value: cleanupStats.successfully_deleted_items, color: 'var(--success)' },
+                      { label: 'Pending', value: cleanupStats.pending_cleanup_items, color: 'var(--warning)' },
+                      { label: 'Failed / Retry', value: cleanupStats.failed_cleanup_items, color: 'var(--danger)' },
+                      { label: 'Storage Failures', value: cleanupStats.storage_deletion_failures, color: 'var(--danger)' },
+                    ].map((card) => (
+                      <div
+                        key={card.label}
+                        style={{
+                          padding: '0.75rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border)',
+                          background: 'var(--bg-subtle)',
+                        }}
+                      >
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{card.label}</div>
+                        <div style={{ fontSize: '1.35rem', fontWeight: 700, color: card.color }}>
+                          {card.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {Object.keys(cleanupStats.breakdown_by_type || {}).length > 0 && (
+                    <div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.45rem', color: 'var(--text-secondary)' }}>
+                        Cleanup Events by Item Type
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                        {Object.entries(cleanupStats.breakdown_by_type).map(([type, count]) => {
+                          const maxVal = Math.max(1, ...Object.values(cleanupStats.breakdown_by_type));
+                          const widthPct = Math.max(6, Math.round((count / maxVal) * 100));
+                          return (
+                            <div key={type} style={{ display: 'grid', gridTemplateColumns: '120px 1fr 42px', gap: '0.5rem', alignItems: 'center', fontSize: '0.78rem' }}>
+                              <span style={{ color: 'var(--text-secondary)' }}>{type}</span>
+                              <div className="progress-track">
+                                <div className="progress-fill" style={{ width: `${widthPct}%` }} />
+                              </div>
+                              <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{count}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.45rem', color: 'var(--text-secondary)' }}>
+                      Recent Cleanup Failures ({(cleanupStats.recent_failures || []).length})
+                    </div>
+                    {(cleanupStats.recent_failures || []).length === 0 ? (
+                      <div className="empty-state" style={{ padding: '1rem' }}>
+                        Zero storage or database cleanup failures recorded.
+                      </div>
+                    ) : (
+                      <div className="file-list" style={{ padding: 0 }}>
+                        {cleanupStats.recent_failures.map((f, idx) => (
+                          <div key={f.id || idx} className="file-card" style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
+                            <div className="file-meta">
+                              <div className="file-name">
+                                {f.item_type} &middot; {f.storage_status} / {f.db_status}
+                              </div>
+                              <div className="file-sub">
+                                <span>{f.failure_reason || 'Retry scheduled'}</span>
+                              </div>
+                            </div>
+                            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                              Retry #{f.retry_count}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </>

@@ -134,7 +134,7 @@ def require_unlocked_active_pad(
     if parse_iso(pad["expires_at"]) <= utc_now():
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="This pad has expired after 24 hours.",
+            detail="This pad has expired and its content has been permanently deleted.",
         )
 
     if pad.get("password_hash"):

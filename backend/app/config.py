@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     pad_token_secret: str = "dev-insecure-pad-token-secret-change-in-prod"
     cleanup_secret: str = "dev-insecure-cleanup-secret-change-in-prod"
     frontend_origins: str = "http://localhost:5173"
+    admin_emails: str = ""
     environment: str = "development"
 
     max_file_size_bytes: int = 10 * 1024 * 1024  # 10 MB (anonymous pads)
@@ -34,6 +35,14 @@ class Settings(BaseSettings):
             for origin in self.frontend_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        return {
+            email.strip().lower()
+            for email in self.admin_emails.split(",")
+            if email.strip()
+        }
 
     @property
     def is_production(self) -> bool:

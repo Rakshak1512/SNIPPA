@@ -1,10 +1,71 @@
-import { Download, Eye, FileArchive, FileText, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Copy, Download, Eye, FileArchive, FileText, Image as ImageIcon, Link2, Trash2 } from 'lucide-react';
 import { resolveApiUrl } from '../utils/api.js';
+import { copyImageFromUrl, copyText } from '../utils/clipboard.js';
 import { compressionSavingsLabel, formatBytes } from '../utils/format.js';
 import { CountdownBadge } from './CountdownBadge.jsx';
 
-export function FileItem({ item, nowMs, onPreview, onDelete, deleting }) {
+export function FileItem({ item, nowMs, onPreview, onDelete, onNotify, deleting }) {
+  const [copying, setCopying] = useState(false);
   const savings = compressionSavingsLabel(item.original_size, item.stored_size);
+
+  const isExpired = item.expires_at && new Date(item.expires_at).getTime() <= (nowMs || Date.now());
+
+  const handleCopyImage = async () => {
+    if (copying) return;
+    if (isExpired) {
+      onNotify?.('This pad has expired and its content has been permanently deleted.', 'error');
+      return;
+    }
+    setCopying(true);
+    try {
+      const res = await copyImageFromUrl(resolveApiUrl(item.preview_url));
+      if (res.ok) {
+        onNotify?.('Image copied successfully!');
+      } else {
+        onNotify?.(res.error || 'Copy failed. Please try again.', 'error');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (copying) return;
+    if (isExpired) {
+      onNotify?.('This pad has expired and its content has been permanently deleted.', 'error');
+      return;
+    }
+    setCopying(true);
+    try {
+      const rawUrl = item.is_image && item.preview_url ? item.preview_url : item.download_url;
+      const fullUrl = resolveApiUrl(rawUrl);
+      const absUrl = fullUrl.startsWith('http') ? fullUrl : `${window.location.origin}${fullUrl}`;
+      const res = await copyText(absUrl);
+      if (res.ok) {
+        onNotify?.('File link copied!');
+      } else {
+        onNotify?.(res.error || 'Copy failed. Please try again.', 'error');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const handleCopyName = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const res = await copyText(item.original_filename);
+      if (res.ok) {
+        onNotify?.('Copied successfully!');
+      } else {
+        onNotify?.(res.error || 'Copy failed. Please try again.', 'error');
+      }
+    } finally {
+      setCopying(false);
+    }
+  };
 
   return (
     <article className="file-card">
@@ -57,16 +118,61 @@ export function FileItem({ item, nowMs, onPreview, onDelete, deleting }) {
       </div>
 
       <div className="file-actions">
-        {item.is_image && item.preview_url && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            onClick={() => onPreview(item)}
-            aria-label={`Preview ${item.original_filename}`}
-            title="Preview"
-          >
-            <Eye size={16} />
-          </button>
+        {item.is_image && item.preview_url ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={handleCopyImage}
+              disabled={copying}
+              aria-label={`Copy image ${item.original_filename}`}
+              title="Copy image"
+            >
+              <Copy size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={handleCopyLink}
+              disabled={copying}
+              aria-label={`Copy image link for ${item.original_filename}`}
+              title="Copy image link"
+            >
+              <Link2 size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={() => onPreview(item)}
+              aria-label={`Preview ${item.original_filename}`}
+              title="Preview"
+            >
+              <Eye size={16} />
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={handleCopyName}
+              disabled={copying}
+              aria-label={`Copy file name ${item.original_filename}`}
+              title="Copy file name"
+            >
+              <Copy size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={handleCopyLink}
+              disabled={copying}
+              aria-label={`Copy file link for ${item.original_filename}`}
+              title="Copy file link"
+            >
+              <Link2 size={15} />
+            </button>
+          </>
         )}
         <a
           href={resolveApiUrl(item.download_url)}

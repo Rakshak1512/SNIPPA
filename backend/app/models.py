@@ -94,3 +94,29 @@ class CleanupReport(BaseModel):
     pending_retries_succeeded: int
     pending_retries_failed: int
     orphans_deleted: int
+    drive_items_deleted: int = 0
+    cleanup_failures: int = 0
+
+
+class CleanupLogItem(BaseModel):
+    id: Optional[str] = None
+    item_id: Optional[str] = None
+    item_type: str
+    expires_at: Optional[datetime] = None
+    executed_at: datetime
+    storage_status: str
+    db_status: str
+    failure_reason: Optional[str] = None
+    retry_count: int = 0
+
+
+class CleanupStatsResponse(BaseModel):
+    total_expired_items: int
+    successfully_deleted_items: int
+    pending_cleanup_items: int
+    failed_cleanup_items: int
+    storage_deletion_failures: int
+    last_successful_cleanup: Optional[datetime] = None
+    recent_failures: List[CleanupLogItem] = []
+    recent_logs: List[CleanupLogItem] = []
+    breakdown_by_type: dict = {}

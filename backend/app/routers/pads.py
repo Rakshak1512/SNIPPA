@@ -122,7 +122,7 @@ async def update_pad_text(
     if updated is None and conflict is None:
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="This pad has expired after 24 hours.",
+            detail="This pad has expired and its content has been permanently deleted.",
         )
 
     if conflict is not None:
@@ -174,7 +174,10 @@ async def unlock_pad(
     if not pad:
         raw = await run_in_threadpool(repo.get_pad_raw_by_slug, clean_slug)
         if raw:
-            raise HTTPException(status_code=status.HTTP_410_GONE, detail="This pad has expired.")
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="This pad has expired and its content has been permanently deleted.",
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pad not found.")
 
     expires_at = parse_iso(pad["expires_at"])

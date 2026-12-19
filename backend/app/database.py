@@ -427,3 +427,96 @@ class SupabasePadRepository:
             pass
 
         return known
+
+    def record_cleanup_logs(self, entries: List[Dict[str, Any]]) -> None:
+        if not entries:
+            return
+        safe_rows = [
+            {
+                "item_id": entry.get("item_id"),
+                "item_type": entry["item_type"],
+                "expires_at": entry.get("expires_at"),
+                "executed_at": entry.get("executed_at") or utc_now_iso(),
+                "storage_status": entry["storage_status"],
+                "db_status": entry["db_status"],
+                "failure_reason": (str(entry["failure_reason"])[:500] if entry.get("failure_reason") else None),
+                "retry_count": int(entry.get("retry_count", 0)),
+            }
+            for entry in entries
+        ]
+        try:
+            self.client.table("cleanup_logs").insert(safe_rows).execute()
+        except Exception:
+            # Never break cleanup if cleanup_logs migration hasn't been applied yet
+            pass
+
+    def get_cleanup_stats(self) -> Dict[str, Any]:
+        now_iso = utc_now_iso()
+        pending_res = (
+            self.client.table("pending_storage_deletions")
+            .select("id", count="exact")
+            .execute()
+        )
+        pending_storage_count = int(pending_res.count or 0)
+
+        expired_pads_res = (
+            self.client.table("pads")
+            .select("id", count="exact")
+            .lte("expires_at", now_iso)
+            .execute()
+        )
+        expired_pad_files_res = (
+            self.client.table("pad_files")
+            .select("id", count="exact")
+            .lte("expires_at", now_iso)
+            .execute()
+        )
+        pending_db_expired = int(expired_pads_res.count or 0) + int(expired_pad_files_res.count or 0)
+
+        logs: List[Dict[str, Any]] = []
+        total_deleted = 0
+        total_failed = 0
+        storage_failures = 0
+        last_success = None
+        breakdown: Dict[str, int] = {}
+
+        try:
+            logs_res = (
+                self.client.table("cleanup_logs")
+                .select("*")
+                .order("executed_at", desc=True)
+                .limit(200)
+                .execute()
+            )
+            logs = list(logs_res.data or [])
+            for row in logs:
+                itype = row.get("item_type", "unknown")
+                breakdown[itype] = breakdown.get(itype, 0) + 1
+                if row.get("db_status") == "deleted":
+                    total_deleted += 1
+                    if last_success is None:
+                        last_success = row.get("executed_at")
+                if row.get("storage_status") == "failed":
+                    storage_failures += 1
+                if row.get("storage_status") == "failed" or row.get("db_status") in ("failed", "preserved_for_retry"):
+                    total_failed += 1
+        except Exception:
+            logs = []
+
+        recent_failures = [
+            row
+            for row in logs
+            if row.get("storage_status") == "failed" or row.get("db_status") in ("failed", "preserved_for_retry")
+        ][:15]
+
+        return {
+            "total_expired_items": total_deleted + pending_db_expired + pending_storage_count,
+            "successfully_deleted_items": total_deleted,
+            "pending_cleanup_items": pending_db_expired + pending_storage_count,
+            "failed_cleanup_items": total_failed,
+            "storage_deletion_failures": storage_failures,
+            "last_successful_cleanup": last_success,
+            "recent_failures": recent_failures,
+            "recent_logs": logs[:30],
+            "breakdown_by_type": breakdown,
+        }

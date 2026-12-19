@@ -42,6 +42,7 @@ class FolderItem(BaseModel):
     name: str
     created_at: datetime
     updated_at: datetime
+    expires_at: Optional[datetime] = None
 
 
 class DriveFileItem(BaseModel):
@@ -56,6 +57,7 @@ class DriveFileItem(BaseModel):
     sha256: str
     created_at: datetime
     updated_at: datetime
+    expires_at: Optional[datetime] = None
     preview_url: Optional[str] = None
     download_url: Optional[str] = None
 
@@ -92,6 +94,7 @@ class TextSnippetItem(BaseModel):
     content: str
     created_at: datetime
     updated_at: datetime
+    expires_at: Optional[datetime] = None
 
 
 class SharedLinkCreateRequest(BaseModel):

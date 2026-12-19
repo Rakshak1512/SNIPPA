@@ -37,7 +37,7 @@ def _load_active_share(repo: SupabaseDriveRepository, token: str) -> dict:
     if share.get("expires_at") and parse_iso(share["expires_at"]) <= utc_now():
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
-            detail="This share link has expired.",
+            detail="This share link has expired and its content has been permanently deleted.",
         )
     return share
 

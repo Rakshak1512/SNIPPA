@@ -16,6 +16,7 @@ class LocalDevPadRepository:
         self.pads: Dict[str, Dict[str, Any]] = {}
         self.files: Dict[str, Dict[str, Any]] = {}
         self.pending_deletions: Dict[str, Dict[str, Any]] = {}
+        self.cleanup_logs: List[Dict[str, Any]] = []
 
     def get_pad_raw_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
         for pad in self.pads.values():
@@ -190,6 +191,43 @@ class LocalDevPadRepository:
         paths = {f["storage_path"] for f in self.files.values()}
         paths.update(self.pending_deletions.keys())
         return paths
+
+    def record_cleanup_logs(self, entries: List[Dict[str, Any]]) -> None:
+        for entry in entries:
+            self.cleanup_logs.insert(
+                0,
+                {
+                    "id": str(uuid.uuid4()),
+                    "item_id": entry.get("item_id"),
+                    "item_type": entry["item_type"],
+                    "expires_at": entry.get("expires_at"),
+                    "executed_at": entry.get("executed_at") or utc_now().isoformat(),
+                    "storage_status": entry["storage_status"],
+                    "db_status": entry["db_status"],
+                    "failure_reason": entry.get("failure_reason"),
+                    "retry_count": int(entry.get("retry_count", 0)),
+                },
+            )
+
+    def get_cleanup_stats(self) -> Dict[str, Any]:
+        now = utc_now()
+        pending_db = len([p for p in self.pads.values() if parse_iso(p["expires_at"]) <= now])
+        deleted = [r for r in self.cleanup_logs if r["db_status"] == "deleted"]
+        failures = [r for r in self.cleanup_logs if r["storage_status"] == "failed" or r["db_status"] in ("failed", "preserved_for_retry")]
+        breakdown: Dict[str, int] = {}
+        for r in self.cleanup_logs:
+            breakdown[r["item_type"]] = breakdown.get(r["item_type"], 0) + 1
+        return {
+            "total_expired_items": len(deleted) + pending_db + len(self.pending_deletions),
+            "successfully_deleted_items": len(deleted),
+            "pending_cleanup_items": pending_db + len(self.pending_deletions),
+            "failed_cleanup_items": len(failures),
+            "storage_deletion_failures": len([r for r in self.cleanup_logs if r["storage_status"] == "failed"]),
+            "last_successful_cleanup": deleted[0]["executed_at"] if deleted else None,
+            "recent_failures": failures[:15],
+            "recent_logs": self.cleanup_logs[:30],
+            "breakdown_by_type": breakdown,
+        }
 
 
 class LocalDevStorageService:

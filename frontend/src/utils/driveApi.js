@@ -372,6 +372,16 @@ export const driveApi = {
       method: 'POST',
     }),
   listActivity: (limit = 30) => authRequest(`/api/drive/activity?limit=${limit}`),
+  getCleanupStats: async () => {
+    try {
+      return await authRequest('/api/internal/cleanup-stats');
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        return null;
+      }
+      throw err;
+    }
+  },
 };
 
 export const shareApi = {

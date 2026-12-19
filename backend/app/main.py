@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import get_settings
-from app.dependencies import get_pad_repo, get_storage_service
+from app.dependencies import get_drive_repo, get_pad_repo, get_storage_service
 from app.rate_limit import get_client_ip, rate_limiter
 from app.routers import auth, drive, files, health, internal, pads, shares
 from app.services.cleanup import run_cleanup_cycle
@@ -108,10 +108,11 @@ def create_app() -> FastAPI:
                 try:
                     repo = get_pad_repo(settings)
                     storage = get_storage_service(settings)
-                    await run_in_threadpool(run_cleanup_cycle, repo, storage)
+                    drive_repo = get_drive_repo(settings) if hasattr(repo, "client") else None
+                    await run_in_threadpool(run_cleanup_cycle, repo, storage, drive_repo)
                 except Exception:
                     pass
-                await asyncio.sleep(600)
+                await asyncio.sleep(300)
 
         if not is_test_env and settings.supabase_url and settings.supabase_service_role_key:
             try:

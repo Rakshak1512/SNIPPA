@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertCircle, Copy, Download, Eye, FileText, Folder, KeyRound, Lock, StickyNote } from 'lucide-react';
+import { AlertCircle, Copy, Download, Eye, FileText, Folder, Image as ImageIcon, KeyRound, Link2, Lock, StickyNote } from 'lucide-react';
 import { shareApi } from '../utils/driveApi.js';
+import { copyImageFromUrl, copyText, formatFolderHierarchyText } from '../utils/clipboard.js';
 import { formatBytes } from '../utils/format.js';
 
 const DrivePreviewModal = lazy(() => import('../components/DrivePreviewModal.jsx'));
@@ -16,7 +17,59 @@ export default function SharePage() {
   const [error, setError] = useState('');
   const [pwError, setPwError] = useState('');
   const [previewFile, setPreviewFile] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [copyMessage, setCopyMessage] = useState('');
+  const [copyError, setCopyError] = useState('');
+  const [copying, setCopying] = useState(false);
+
+  const showCopyNotice = useCallback((ok, successMsg, errMsg = 'Copy failed. Please try again.') => {
+    if (ok) {
+      setCopyError('');
+      setCopyMessage(successMsg);
+      setTimeout(() => setCopyMessage(''), 2400);
+    } else {
+      setCopyMessage('');
+      setCopyError(errMsg);
+      setTimeout(() => setCopyError(''), 3000);
+    }
+  }, []);
+
+  const handleCopyTextAction = useCallback(
+    async (value, successMsg = 'Copied successfully!') => {
+      if (copying) return;
+      setCopying(true);
+      try {
+        const res = await copyText(value);
+        showCopyNotice(res.ok, successMsg, res.error || 'Copy failed. Please try again.');
+      } finally {
+        setCopying(false);
+      }
+    },
+    [copying, showCopyNotice],
+  );
+
+  const handleCopyImageAction = useCallback(
+    async (fileObj) => {
+      if (copying || !fileObj?.preview_url) return;
+      setCopying(true);
+      try {
+        const res = await copyImageFromUrl(fileObj.preview_url);
+        if (res.ok) {
+          showCopyNotice(true, 'Image copied successfully!');
+        } else {
+          showCopyNotice(
+            false,
+            '',
+            res.fallbackAvailable
+              ? 'Direct image copy unavailable here. Use Copy Image Link instead.'
+              : res.error || 'Copy failed. Please try again.',
+          );
+        }
+      } finally {
+        setCopying(false);
+      }
+    },
+    [copying, showCopyNotice],
+  );
 
   const loadShare = useCallback(async () => {
     setLoading(true);
@@ -115,6 +168,16 @@ export default function SharePage() {
 
   return (
     <main className="pad-page">
+      {(copyMessage || copyError) && (
+        <div
+          className={`toast ${copyError ? 'toast-error' : 'toast-success'}`}
+          role="status"
+          style={{ position: 'fixed', bottom: '1.25rem', right: '1.25rem', zIndex: 60 }}
+        >
+          {copyMessage || copyError}
+        </div>
+      )}
+
       {data?.resource_type === 'file' && data.file && (
         <div className="panel" style={{ maxWidth: 680, margin: '1rem auto', width: '100%' }}>
           <div className="panel-header">
@@ -138,6 +201,40 @@ export default function SharePage() {
                 <Eye size={15} />
                 <span>Preview</span>
               </button>
+              {data.file.category === 'image' && data.file.preview_url && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={copying}
+                  onClick={() => handleCopyImageAction(data.file)}
+                >
+                  <ImageIcon size={15} />
+                  <span>Copy Image</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                disabled={copying}
+                onClick={() => handleCopyTextAction(data.file.file_name, 'Copied successfully!')}
+              >
+                <Copy size={15} />
+                <span>Copy File Name</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={copying}
+                onClick={() =>
+                  handleCopyTextAction(
+                    data.file.download_url || window.location.href,
+                    'File link copied!',
+                  )
+                }
+              >
+                <Link2 size={15} />
+                <span>{data.file.category === 'image' ? 'Copy Image Link' : 'Copy File Link'}</span>
+              </button>
               <a href={data.file.download_url} download={data.file.file_name} className="btn btn-primary" rel="noopener">
                 <Download size={15} />
                 <span>Download file</span>
@@ -149,20 +246,59 @@ export default function SharePage() {
 
       {data?.resource_type === 'folder' && data.folder && (
         <div className="panel" style={{ maxWidth: 820, margin: '1rem auto', width: '100%' }}>
-          <div className="panel-header">
+          <div className="panel-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
             <h1 className="panel-title">
               <Folder size={16} color="var(--accent)" />
               <span>Shared Folder: {data.folder.name}</span>
             </h1>
-            <a
-              href={shareApi.folderZipUrl(token, password)}
-              className="btn btn-sm btn-primary"
-              download={`${data.folder.name}.zip`}
-              rel="noopener"
-            >
-              <Download size={14} />
-              <span>Download folder ZIP</span>
-            </a>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={copying}
+                onClick={() => handleCopyTextAction(data.folder.name, 'Copied successfully!')}
+              >
+                <Copy size={13} />
+                <span>Copy Folder Name</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={copying}
+                onClick={() => {
+                  const text = formatFolderHierarchyText(data.folder, [], data.folder_files || []);
+                  handleCopyTextAction(text, 'Folder contents copied!');
+                }}
+              >
+                <Copy size={13} />
+                <span>Copy Folder Contents</span>
+              </button>
+              {(data.folder_files || []).length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={copying}
+                  onClick={() => {
+                    const links = (data.folder_files || [])
+                      .map((f) => `${f.file_name}: ${f.download_url}`)
+                      .join('\n');
+                    handleCopyTextAction(links, 'File link copied!');
+                  }}
+                >
+                  <Link2 size={13} />
+                  <span>Copy All File Links</span>
+                </button>
+              )}
+              <a
+                href={shareApi.folderZipUrl(token, password)}
+                className="btn btn-sm btn-primary"
+                download={`${data.folder.name}.zip`}
+                rel="noopener"
+              >
+                <Download size={14} />
+                <span>Download folder ZIP</span>
+              </a>
+            </div>
           </div>
           <div className="file-list" style={{ paddingTop: '0.75rem' }}>
             {data.folder_files.length === 0 ? (
@@ -185,6 +321,26 @@ export default function SharePage() {
                     <button type="button" className="btn btn-ghost btn-icon" onClick={() => setPreviewFile(f)} title="Preview">
                       <Eye size={15} />
                     </button>
+                    {f.category === 'image' && f.preview_url && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        disabled={copying}
+                        onClick={() => handleCopyImageAction(f)}
+                        title="Copy Image"
+                      >
+                        <ImageIcon size={15} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      disabled={copying}
+                      onClick={() => handleCopyTextAction(f.download_url, 'File link copied!')}
+                      title="Copy File Link"
+                    >
+                      <Link2 size={15} />
+                    </button>
                     <a href={f.download_url} download={f.file_name} className="btn btn-ghost btn-icon" title="Download" rel="noopener">
                       <Download size={15} />
                     </a>
@@ -206,14 +362,11 @@ export default function SharePage() {
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={async () => {
-                await navigator.clipboard.writeText(data.snippet.content);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1800);
-              }}
+              disabled={copying}
+              onClick={() => handleCopyTextAction(data.snippet.content, 'Copied successfully!')}
             >
               <Copy size={14} />
-              <span>{copied ? 'Copied' : 'Copy text'}</span>
+              <span>Copy text</span>
             </button>
           </div>
           <pre style={{ margin: 0, padding: '1rem', fontFamily: 'var(--font-mono)', fontSize: '0.9rem', whiteSpace: 'pre-wrap' }}>

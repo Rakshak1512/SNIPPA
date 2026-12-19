@@ -14,6 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api, ApiError, setPadToken } from '../utils/api.js';
+import { copyText } from '../utils/clipboard.js';
 import { prepareFileForUpload, prepareFolderForUpload } from '../utils/compression.js';
 import { formatBytes, isValidPadSlug, MAX_PAD_BYTES } from '../utils/format.js';
 import { usePadSync } from '../hooks/usePadSync.js';
@@ -55,6 +56,7 @@ export default function PadPage({ online }) {
   const [deletingId, setDeletingId] = useState(null);
   const [uploads, setUploads] = useState([]);
   const filesLoadedCountRef = useRef(PAGE_SIZE);
+  const textareaRef = useRef(null);
 
   const pushToast = useCallback((message, type = 'success') => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -339,26 +341,43 @@ export default function PadPage({ online }) {
   };
 
   const handleCopyText = async () => {
-    try {
-      await navigator.clipboard.writeText(content);
+    const res = await copyText(content);
+    if (res.ok) {
       setCopiedText(true);
-      pushToast('Pad text copied.');
+      pushToast('Copied successfully!');
       setTimeout(() => setCopiedText(false), 1800);
-    } catch {
-      pushToast('Clipboard permission denied.', 'error');
+    } else {
+      pushToast(res.error || 'Copy failed. Please try again.', 'error');
+    }
+  };
+
+  const handleCopySelectedText = async () => {
+    const el = textareaRef.current;
+    const selected = el
+      ? content.slice(el.selectionStart || 0, el.selectionEnd || 0)
+      : '';
+    if (!selected) {
+      pushToast('Select text in the editor first.', 'error');
+      return;
+    }
+    const res = await copyText(selected);
+    if (res.ok) {
+      pushToast('Copied successfully!');
+    } else {
+      pushToast(res.error || 'Copy failed. Please try again.', 'error');
     }
   };
 
   const padUrl = useMemo(() => `${window.location.origin}/${slug}`, [slug]);
 
   const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(padUrl);
+    const res = await copyText(padUrl);
+    if (res.ok) {
       setCopiedLink(true);
-      pushToast('Pad link copied.');
+      pushToast('Copied successfully!');
       setTimeout(() => setCopiedLink(false), 1800);
-    } catch {
-      pushToast('Clipboard permission denied.', 'error');
+    } else {
+      pushToast(res.error || 'Copy failed. Please try again.', 'error');
     }
   };
 
@@ -581,12 +600,24 @@ export default function PadPage({ online }) {
               <FileText size={15} />
               <span>Notes</span>
             </h2>
-            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              Auto-saves &middot; v{version}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={handleCopySelectedText}
+                title="Copy selected text"
+              >
+                <Copy size={13} />
+                <span>Copy selected</span>
+              </button>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                Auto-saves &middot; v{version}
+              </span>
+            </div>
           </div>
 
           <textarea
+            ref={textareaRef}
             className="pad-textarea"
             value={content}
             onChange={(e) => handleTextChange(e.target.value)}
@@ -643,6 +674,7 @@ export default function PadPage({ online }) {
             onLoadMore={() => fetchFiles({ reset: false })}
             onPreview={setPreviewFile}
             onDelete={handleDeleteFile}
+            onNotify={pushToast}
           />
         </section>
       </div>
@@ -665,7 +697,11 @@ export default function PadPage({ online }) {
           />
         )}
         {previewFile && (
-          <ImageLightbox file={previewFile} onClose={() => setPreviewFile(null)} />
+          <ImageLightbox
+            file={previewFile}
+            onClose={() => setPreviewFile(null)}
+            onNotify={pushToast}
+          />
         )}
       </Suspense>
 
